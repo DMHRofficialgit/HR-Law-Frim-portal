@@ -16,6 +16,8 @@ frontend/build/
 backend/dist/
 backend/storage/**
 !backend/storage/.gitkeep
+backend/storage-backup*/
+backend/storage-backup*/**
 
 # Logs & debug
 *.log

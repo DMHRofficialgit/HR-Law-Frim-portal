@@ -1,0 +1,8 @@
+---
+description: Enforce security-gdpr-portal baseline on this portal
+alwaysApply: true
+---
+
+# Security & GDPR (this portal)
+
+Follow the personal skill **`security-gdpr-portal`** for any auth, files, SMTP, audit, git hygiene, or compliance work. Prefer hardening over convenience. Do not weaken the completed remediation defaults.
