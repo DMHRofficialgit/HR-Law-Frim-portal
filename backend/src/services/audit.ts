@@ -26,6 +26,7 @@ export type AuditAction =
   | "case.archive"
   | "case.restore"
   | "case.purge"
+  | "case.archived_view"
   | "organisation.create"
   | "organisation.update"
   | "organisation.archive"

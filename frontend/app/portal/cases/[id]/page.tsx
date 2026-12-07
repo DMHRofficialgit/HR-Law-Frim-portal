@@ -99,14 +99,17 @@ function ClientCaseDetailInner() {
   useEffect(() => {
     if (!c || loading || editUrlConsumed) return;
     if (searchParams.get("edit") === "1") {
-      setEditOpen(true);
+      if (!c.archivedAt) setEditOpen(true);
       setEditUrlConsumed(true);
+      if (c.archivedAt) clearEditQuery();
     }
-  }, [c, loading, searchParams, editUrlConsumed]);
+  }, [c, loading, searchParams, editUrlConsumed, clearEditQuery]);
+
+  const isArchived = Boolean(c?.archivedAt);
 
   async function onMessage(e: FormEvent) {
     e.preventDefault();
-    if (!body.trim()) return;
+    if (!body.trim() || isArchived) return;
     setPosting(true);
     try {
       const form = new FormData();
@@ -147,6 +150,7 @@ function ClientCaseDetailInner() {
   }
 
   async function onDeleteAttachment(attId: string, fileName: string) {
+    if (isArchived) return;
     const ok = await confirm({
       title: "Remove file?",
       description: `Remove “${fileName}” from this case?`,
@@ -179,6 +183,7 @@ function ClientCaseDetailInner() {
 
   const messages = c?.messages || [];
   const attachments = c?.attachments || [];
+  const backHref = isArchived ? "/portal/cases?archived=1" : "/portal/cases";
 
   return (
     <AppShell user={user} nav={clientNav} title={c ? c.ref : "Case"}>
@@ -206,7 +211,7 @@ function ClientCaseDetailInner() {
           <div className="profile-hub-head">
             <div className="profile-hub-head-main">
               <IconButton
-                href="/portal/cases"
+                href={backHref}
                 label="Back"
                 aria-label="Back to cases"
                 side="bottom"
@@ -222,20 +227,32 @@ function ClientCaseDetailInner() {
                   <span className={`status-pill status-pill-${caseBadgeTone(c.status)}`}>
                     {statusLabel(c.status)}
                   </span>
+                  {isArchived ? (
+                    <span className="status-pill status-pill-muted">Archived</span>
+                  ) : null}
                 </div>
               </div>
             </div>
             <div className="profile-hub-actions">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setEditOpen(true)}
-              >
-                <Pencil size={14} strokeWidth={1.75} aria-hidden />
-                Edit details
-              </button>
+              {!isArchived ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setEditOpen(true)}
+                >
+                  <Pencil size={14} strokeWidth={1.75} aria-hidden />
+                  Edit details
+                </button>
+              ) : null}
             </div>
           </div>
+
+          {isArchived ? (
+            <p className="lead archive-hint" role="status">
+              This case is <strong>archived</strong> and read-only. Contact DM.HR if it
+              needs to be reopened.
+            </p>
+          ) : null}
 
           <div className="case-hub-layout case-hub-layout-client">
             <div className="case-hub-main">
@@ -334,7 +351,8 @@ function ClientCaseDetailInner() {
                             >
                               <Download size={16} strokeWidth={1.75} />
                             </IconButton>
-                            {(a.uploadedById || a.uploadedBy?.id) === user.id ? (
+                            {!isArchived &&
+                            (a.uploadedById || a.uploadedBy?.id) === user.id ? (
                               <IconButton
                                 label={`Remove ${a.fileName}`}
                                 danger
@@ -354,86 +372,90 @@ function ClientCaseDetailInner() {
 
               <CaseTimeline messages={messages} role="client" />
 
-              <section className="panel case-hub-panel case-composer">
-                <form onSubmit={onMessage} className="form-compact">
-                  <h3>Reply</h3>
-                  <div className="field">
-                    <label htmlFor="case-msg">Message</label>
-                    <textarea
-                      id="case-msg"
-                      rows={3}
-                      value={body}
-                      onChange={(e) => setBody(e.target.value)}
-                      required
-                      placeholder="Write a reply to DM.HR Group…"
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Attachments (optional)</label>
-                    <DocsDropzone
-                      compact
-                      accept={CASE_ATTACHMENT_ACCEPT}
-                      hint={CASE_ATTACHMENT_HINT}
-                      title="Drop files to attach"
-                      onFiles={(picked) =>
-                        setFiles((prev) => {
-                          const names = new Set(prev.map((f) => `${f.name}:${f.size}`));
-                          return [
-                            ...prev,
-                            ...picked.filter((f) => !names.has(`${f.name}:${f.size}`)),
-                          ];
-                        })
-                      }
-                    />
-                    {files.length > 0 ? (
-                      <ul className="docs-file-chips">
-                        {files.map((f) => (
-                          <li key={`${f.name}-${f.size}`} className="docs-file-chip-item">
-                            <span>{f.name}</span>
-                            <button
-                              type="button"
-                              className="docs-file-chip-remove"
-                              aria-label={`Remove ${f.name}`}
-                              onClick={() =>
-                                setFiles((prev) =>
-                                  prev.filter(
-                                    (x) => !(x.name === f.name && x.size === f.size)
+              {!isArchived ? (
+                <section className="panel case-hub-panel case-composer">
+                  <form onSubmit={onMessage} className="form-compact">
+                    <h3>Reply</h3>
+                    <div className="field">
+                      <label htmlFor="case-msg">Message</label>
+                      <textarea
+                        id="case-msg"
+                        rows={3}
+                        value={body}
+                        onChange={(e) => setBody(e.target.value)}
+                        required
+                        placeholder="Write a reply to DM.HR Group…"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Attachments (optional)</label>
+                      <DocsDropzone
+                        compact
+                        accept={CASE_ATTACHMENT_ACCEPT}
+                        hint={CASE_ATTACHMENT_HINT}
+                        title="Drop files to attach"
+                        onFiles={(picked) =>
+                          setFiles((prev) => {
+                            const names = new Set(prev.map((f) => `${f.name}:${f.size}`));
+                            return [
+                              ...prev,
+                              ...picked.filter((f) => !names.has(`${f.name}:${f.size}`)),
+                            ];
+                          })
+                        }
+                      />
+                      {files.length > 0 ? (
+                        <ul className="docs-file-chips">
+                          {files.map((f) => (
+                            <li key={`${f.name}-${f.size}`} className="docs-file-chip-item">
+                              <span>{f.name}</span>
+                              <button
+                                type="button"
+                                className="docs-file-chip-remove"
+                                aria-label={`Remove ${f.name}`}
+                                onClick={() =>
+                                  setFiles((prev) =>
+                                    prev.filter(
+                                      (x) => !(x.name === f.name && x.size === f.size)
+                                    )
                                   )
-                                )
-                              }
-                            >
-                              ×
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                  <button
-                    type="submit"
-                    className="btn btn-primary btn-sm"
-                    disabled={posting || !body.trim()}
-                  >
-                    {posting ? "Posting…" : "Post reply"}
-                  </button>
-                </form>
-              </section>
+                                }
+                              >
+                                ×
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-sm"
+                      disabled={posting || !body.trim()}
+                    >
+                      {posting ? "Posting…" : "Post reply"}
+                    </button>
+                  </form>
+                </section>
+              ) : null}
             </div>
           </div>
 
-          <CaseFormDialog
-            open={editOpen}
-            mode="edit"
-            role="client"
-            categories={categories}
-            caseRow={c}
-            onClose={closeEdit}
-            onSaved={(updated) => {
-              setCase(updated);
-              closeEdit();
-              void load();
-            }}
-          />
+          {!isArchived ? (
+            <CaseFormDialog
+              open={editOpen}
+              mode="edit"
+              role="client"
+              categories={categories}
+              caseRow={c}
+              onClose={closeEdit}
+              onSaved={(updated) => {
+                setCase(updated);
+                closeEdit();
+                void load();
+              }}
+            />
+          ) : null}
 
           <FilePreviewSheet target={preview} onClose={() => setPreview(null)} />
         </>

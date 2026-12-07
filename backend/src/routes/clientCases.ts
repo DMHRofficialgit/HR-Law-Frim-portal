@@ -37,16 +37,29 @@ router.get("/case-categories", async (_req, res) => {
 });
 
 router.get("/cases", async (req, res) => {
-  const cases = await listCases(clientOrgId(req));
+  const archived = String(req.query.archived || "") === "1";
+  const cases = await listCases(clientOrgId(req), { archived });
   return res.status(200).json({ success: true, data: { cases } });
 });
 
 router.get("/cases/:id", async (req, res) => {
-  const c = await getCase(req.params.id, clientOrgId(req));
-  if (!c || c.archivedAt) {
+  const orgId = clientOrgId(req);
+  const c = await getCase(req.params.id, orgId);
+  if (!c) {
     return res.status(404).json({
       success: false,
       error: { code: "NOT_FOUND", message: "Case not found" },
+    });
+  }
+  if (c.archivedAt) {
+    void recordAuditFromReq(req, {
+      action: "case.archived_view",
+      entityType: "case",
+      entityId: c.id,
+      organisationId: orgId,
+      organisationName: c.organisation?.name,
+      summary: `Viewed archived case ${c.ref}`,
+      meta: { archived: true, ref: c.ref },
     });
   }
   return res.status(200).json({ success: true, data: { case: filterCaseForClient(c) } });
@@ -203,6 +216,7 @@ router.post("/cases/:id/messages", uploadConcurrencyLimiter, (req, res) => {
       userId: req.auth!.id,
       body,
       visibility: MessageVisibility.client_visible,
+      actorRole: "client",
       files,
     });
 
@@ -237,12 +251,14 @@ router.get("/case-attachments/:id/download", async (req, res) => {
       error: { code: "NOT_FOUND", message: "Attachment not found" },
     });
   }
+  const archived = Boolean(att.case.archivedAt);
   void recordAuditFromReq(req, {
     action: "case.attachment_download",
     entityType: "case_attachment",
     entityId: att.id,
     organisationId: att.case.organisationId,
     summary: `Downloaded attachment “${att.fileName}” from case ${att.case.ref}`,
+    meta: archived ? { archived: true, ref: att.case.ref } : { ref: att.case.ref },
   });
   await sendStoredFile(res, att.storagePath, {
     mimeType: att.mimeType,

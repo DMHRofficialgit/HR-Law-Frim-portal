@@ -1,5 +1,5 @@
 import { prisma } from "../lib/prisma";
-import { purgeEligibleWhere } from "../lib/archive";
+import { isArchivePurgeEnabled, purgeEligibleWhere } from "../lib/archive";
 import { deleteCase } from "./cases";
 import { deleteEmployee } from "./employees";
 import { hardDeleteOrganisation } from "./organisations";
@@ -9,20 +9,28 @@ export type PurgeArchivesResult = {
   organisations: { purged: number; failed: number };
   employees: { purged: number; skipped: number; failed: number };
   cases: { purged: number; failed: number };
+  skipped?: boolean;
 };
 
 /**
- * Hard-delete records archived longer than ARCHIVE_RETENTION_DAYS.
+ * Hard-delete records archived longer than CASE_ARCHIVE_PURGE_DAYS (default 30).
  * Safe to run daily. Employees with linked cases are skipped.
+ * No-ops when CASE_ARCHIVE_PURGE_ENABLED=false (Admin Delete now still works).
  */
 export async function purgeExpiredArchives(): Promise<PurgeArchivesResult> {
-  const where = purgeEligibleWhere();
-
-  const result: PurgeArchivesResult = {
+  const empty: PurgeArchivesResult = {
     organisations: { purged: 0, failed: 0 },
     employees: { purged: 0, skipped: 0, failed: 0 },
     cases: { purged: 0, failed: 0 },
   };
+
+  if (!isArchivePurgeEnabled()) {
+    return { ...empty, skipped: true };
+  }
+
+  const where = purgeEligibleWhere();
+
+  const result: PurgeArchivesResult = { ...empty };
 
   const orgs = await prisma.organisation.findMany({
     where,

@@ -9,7 +9,9 @@ const envSchema = z.object({
   PORT: z.coerce.number().default(4000),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   JWT_SECRET: z.string().min(8),
+  /** One origin, or comma-separated allow-list (e.g. portal + Vercel). */
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
+  /** Canonical frontend base for invite/email links (single URL). */
   FRONTEND_URL: z.string().default("http://localhost:3000"),
   STORAGE_ROOT: z.string().default("./storage"),
   /** local = disk under STORAGE_ROOT; spaces = S3-compatible (DigitalOcean Spaces). */
@@ -47,6 +49,19 @@ const envSchema = z.object({
   SESSION_ABSOLUTE_HOURS: z.coerce.number().int().min(1).max(24).default(8),
   /** Audit trail retention (~6 years). Only the retention job may delete aged rows. */
   AUDIT_RETENTION_DAYS: z.coerce.number().int().min(30).max(3650).default(2190),
+  /**
+   * Soft-archive auto-purge. Defaults preserve current behaviour (enabled, 30 days).
+   * Set CASE_ARCHIVE_PURGE_ENABLED=false to skip the job; Admin Delete now still works.
+   */
+  CASE_ARCHIVE_PURGE_ENABLED: z
+    .string()
+    .optional()
+    .default("true")
+    .transform((v) => {
+      const s = v.trim().toLowerCase();
+      return !(s === "false" || s === "0" || s === "no" || s === "off");
+    }),
+  CASE_ARCHIVE_PURGE_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
 });
 
 const parsed = envSchema.safeParse(process.env);

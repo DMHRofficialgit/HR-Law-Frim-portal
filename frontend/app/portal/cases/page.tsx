@@ -9,6 +9,7 @@ import { CaseFormDialog } from "../../../components/CaseFormDialog";
 import { PortalSearch } from "../../../components/PortalSearch";
 import { PortalSelect } from "../../../components/PortalSelect";
 import { RowActionsMenu } from "../../../components/RowActionsMenu";
+import { ShowArchivedToggle } from "../../../components/ShowArchivedToggle";
 import { MetricSkeleton, TableSkeleton } from "../../../components/Skeleton";
 import { useToast } from "../../../context/ToastContext";
 import { apiFetch, type PublicUser } from "../../../lib/api";
@@ -32,10 +33,12 @@ function ClientCasesInner() {
   const { error: toastError } = useToast();
   const employeeFromUrl = search.get("employee") || "";
   const createFromUrl = search.get("create") === "1";
+  const archivedFromUrl = search.get("archived") === "1";
 
   const [user, setUser] = useState<PublicUser | null>(null);
   const [categories, setCategories] = useState<CaseCategory[]>([]);
   const [cases, setCases] = useState<CaseRow[]>([]);
+  const [kpiCases, setKpiCases] = useState<CaseRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
@@ -43,21 +46,33 @@ function ClientCasesInner() {
   const [categoryFilter, setCategoryFilter] = useState("");
   const [kpi, setKpi] = useState<CaseKpiKey>("all");
   const [dialogOpen, setDialogOpen] = useState(createFromUrl);
+  const [showArchived, setShowArchived] = useState(archivedFromUrl);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const result = await apiFetch<{ cases: CaseRow[] }>("/client/cases", {
-      token: getToken(),
-    });
-    if (result.success) {
-      setCases(result.data.cases);
+    const token = getToken();
+    const qs = showArchived ? "?archived=1" : "";
+    const [listResult, activeResult] = await Promise.all([
+      apiFetch<{ cases: CaseRow[] }>(`/client/cases${qs}`, { token }),
+      showArchived
+        ? apiFetch<{ cases: CaseRow[] }>("/client/cases", { token })
+        : Promise.resolve(null),
+    ]);
+    if (listResult.success) {
+      setCases(listResult.data.cases);
       setError("");
+      if (!showArchived) {
+        setKpiCases(listResult.data.cases);
+      }
     } else {
-      setError(result.error.message);
-      toastError(result.error.message);
+      setError(listResult.error.message);
+      toastError(listResult.error.message);
+    }
+    if (showArchived && activeResult?.success) {
+      setKpiCases(activeResult.data.cases);
     }
     setLoading(false);
-  }, [toastError]);
+  }, [showArchived, toastError]);
 
   useEffect(() => {
     const token = getToken();
@@ -82,10 +97,14 @@ function ClientCasesInner() {
   }, [user, load]);
 
   useEffect(() => {
-    if (createFromUrl) setDialogOpen(true);
-  }, [createFromUrl]);
+    if (createFromUrl && !showArchived) setDialogOpen(true);
+  }, [createFromUrl, showArchived]);
 
-  const kpiCounts = useMemo(() => countCasesByKpi(cases), [cases]);
+  useEffect(() => {
+    setShowArchived(archivedFromUrl);
+  }, [archivedFromUrl]);
+
+  const kpiCounts = useMemo(() => countCasesByKpi(kpiCases), [kpiCases]);
 
   const filtered = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -94,7 +113,7 @@ function ClientCasesInner() {
         const empId = c.employeeId || c.employee?.id || "";
         if (empId !== employeeFromUrl) return false;
       }
-      if (!caseMatchesKpi(c.status, kpi)) return false;
+      if (!showArchived && !caseMatchesKpi(c.status, kpi)) return false;
       if (statusFilter && c.status !== statusFilter) return false;
       if (categoryFilter) {
         const catId = c.category?.id || c.categoryId || "";
@@ -113,7 +132,15 @@ function ClientCasesInner() {
         .toLowerCase();
       return hay.includes(needle);
     });
-  }, [cases, filter, kpi, statusFilter, categoryFilter, employeeFromUrl]);
+  }, [
+    cases,
+    filter,
+    kpi,
+    statusFilter,
+    categoryFilter,
+    employeeFromUrl,
+    showArchived,
+  ]);
 
   if (!user) return null;
 
@@ -162,10 +189,16 @@ function ClientCasesInner() {
               key={key}
               type="button"
               className={`metric-card metric-card-link case-metric-card${
-                kpi === key ? " is-active" : ""
+                !showArchived && kpi === key ? " is-active" : ""
               }`}
-              onClick={() => setKpi(key)}
-              aria-pressed={kpi === key}
+              onClick={() => {
+                if (showArchived) {
+                  setShowArchived(false);
+                  router.replace("/portal/cases");
+                }
+                setKpi(key);
+              }}
+              aria-pressed={!showArchived && kpi === key}
             >
               <Icon className="case-metric-icon" size={16} strokeWidth={1.75} aria-hidden />
               <div className="metric-value">{kpiCounts[key]}</div>
@@ -185,14 +218,32 @@ function ClientCasesInner() {
               {!loading && cases.length !== filtered.length ? ` · ${cases.length} total` : ""}
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => setDialogOpen(true)}
-          >
-            + Create case
-          </button>
+          <div className="org-directory-head-actions">
+            <ShowArchivedToggle
+              checked={showArchived}
+              onChange={(next) => {
+                setShowArchived(next);
+                router.replace(next ? "/portal/cases?archived=1" : "/portal/cases");
+              }}
+              disabled={loading}
+            />
+            {!showArchived ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setDialogOpen(true)}
+              >
+                + Create case
+              </button>
+            ) : null}
+          </div>
         </div>
+
+        {showArchived ? (
+          <p className="lead archive-hint" role="status">
+            Archived cases are read-only. Contact DM.HR if a case needs to be reopened.
+          </p>
+        ) : null}
 
         <div className="org-toolbar org-directory-toolbar">
           <div className="org-toolbar-search">
@@ -239,15 +290,23 @@ function ClientCasesInner() {
           <TableSkeleton rows={6} cols={5} />
         ) : filtered.length === 0 ? (
           <div className="empty-state">
-            <p>No cases match these filters.</p>
-            <p className="lead">Submit a case to start a conversation with DM.HR Group.</p>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => setDialogOpen(true)}
-            >
-              + Create case
-            </button>
+            <p>
+              {showArchived
+                ? "No archived cases."
+                : "No cases match these filters."}
+            </p>
+            {!showArchived ? (
+              <>
+                <p className="lead">Submit a case to start a conversation with DM.HR Group.</p>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setDialogOpen(true)}
+                >
+                  + Create case
+                </button>
+              </>
+            ) : null}
           </div>
         ) : (
           <div className="table-wrap">
@@ -292,9 +351,13 @@ function ClientCasesInner() {
                       <span className="org-table-muted">{formatCaseDate(c.updatedAt)}</span>
                     </td>
                     <td>
-                      <span className={`status-pill status-pill-${caseBadgeTone(c.status)}`}>
-                        {statusLabel(c.status)}
-                      </span>
+                      {showArchived || c.archivedAt ? (
+                        <span className="status-pill status-pill-muted">Archived</span>
+                      ) : (
+                        <span className={`status-pill status-pill-${caseBadgeTone(c.status)}`}>
+                          {statusLabel(c.status)}
+                        </span>
+                      )}
                     </td>
                     <td className="org-table-actions-col">
                       <RowActionsMenu
@@ -306,13 +369,17 @@ function ClientCasesInner() {
                             icon: <Eye size={14} strokeWidth={1.75} />,
                             onSelect: () => router.push(`/portal/cases/${c.id}`),
                           },
-                          {
-                            id: "edit",
-                            label: "Edit",
-                            icon: <Pencil size={14} strokeWidth={1.75} />,
-                            onSelect: () =>
-                              router.push(`/portal/cases/${c.id}?edit=1`),
-                          },
+                          ...(!showArchived && !c.archivedAt
+                            ? [
+                                {
+                                  id: "edit",
+                                  label: "Edit",
+                                  icon: <Pencil size={14} strokeWidth={1.75} />,
+                                  onSelect: () =>
+                                    router.push(`/portal/cases/${c.id}?edit=1`),
+                                },
+                              ]
+                            : []),
                         ]}
                       />
                     </td>

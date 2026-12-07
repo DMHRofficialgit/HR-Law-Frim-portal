@@ -1,6 +1,7 @@
 import cors from "cors";
 import express from "express";
 import { env } from "./config/env";
+import { corsOriginOption } from "./lib/cors-origins";
 import { securityHeaders } from "./middleware/securityHeaders";
 import adminRoutes from "./routes/admin";
 import adminAuditRoutes from "./routes/adminAudit";
@@ -35,7 +36,7 @@ export function createApp() {
   app.use(securityHeaders);
   app.use(
     cors({
-      origin: env.CORS_ORIGIN,
+      origin: corsOriginOption(env.CORS_ORIGIN),
       credentials: true,
     })
   );
