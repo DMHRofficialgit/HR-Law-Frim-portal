@@ -92,7 +92,7 @@ export function filterCaseForClient<T extends ClientFilterableCase>(c: T) {
   };
 }
 
-/** True when a client in this org may download/preview the attachment. */
+/** True when a client in this org may download/preview the attachment (active or archived). */
 export async function isCaseAttachmentClientVisible(
   attachmentId: string,
   organisationId: string
@@ -100,7 +100,7 @@ export async function isCaseAttachmentClientVisible(
   const att = await prisma.caseAttachment.findFirst({
     where: {
       id: attachmentId,
-      case: { organisationId, archivedAt: null },
+      case: { organisationId },
     },
     select: { id: true, messageId: true },
   });
@@ -341,11 +341,19 @@ export async function createCase(params: {
   return { case: full };
 }
 
-const CASE_ARCHIVED_ERROR = {
-  status: 409,
-  code: "CASE_ARCHIVED",
-  message: "Case is archived — restore it before making changes",
-} as const;
+const caseArchivedWriteError = (actorRole?: "admin" | "client") =>
+  actorRole === "client"
+    ? ({
+        status: 403,
+        code: "CASE_ARCHIVED",
+        message:
+          "This case is archived and read-only. Contact DM.HR if it needs to be reopened.",
+      } as const)
+    : ({
+        status: 409,
+        code: "CASE_ARCHIVED",
+        message: "Case is archived — restore it before making changes",
+      } as const);
 
 export async function updateCase(params: {
   caseId: string;
@@ -366,7 +374,7 @@ export async function updateCase(params: {
     return { error: { status: 404, code: "NOT_FOUND", message: "Case not found" } };
   }
   if (existing.archivedAt) {
-    return { error: { ...CASE_ARCHIVED_ERROR } };
+    return { error: { ...caseArchivedWriteError(params.actorRole) } };
   }
 
   let nextCategory = existing.category;
@@ -500,7 +508,7 @@ export async function updateCaseStatus(params: {
   const existing = await getCase(params.caseId, params.organisationId);
   if (!existing) return { error: { status: 404, code: "NOT_FOUND", message: "Case not found" } };
   if (existing.archivedAt) {
-    return { error: { ...CASE_ARCHIVED_ERROR } };
+    return { error: { ...caseArchivedWriteError("admin") } };
   }
 
   await prisma.$transaction(async (tx) => {
@@ -550,12 +558,16 @@ export async function addCaseMessage(params: {
   userId: string;
   body: string;
   visibility: MessageVisibility;
+  actorRole?: "admin" | "client";
   files?: Array<{ originalName: string; mimeType: string; size: number; buffer: Buffer }>;
 }) {
   const existing = await getCase(params.caseId, params.organisationId);
   if (!existing) return { error: { status: 404, code: "NOT_FOUND", message: "Case not found" } };
   if (existing.archivedAt) {
-    return { error: { ...CASE_ARCHIVED_ERROR } };
+    const role =
+      params.actorRole ||
+      (params.organisationId ? ("client" as const) : ("admin" as const));
+    return { error: { ...caseArchivedWriteError(role) } };
   }
 
   for (const file of params.files || []) {
@@ -647,7 +659,9 @@ export async function getCaseAttachment(attachmentId: string, organisationId?: s
       id: attachmentId,
       ...(organisationId ? { case: { organisationId } } : {}),
     },
-    include: { case: { select: { id: true, organisationId: true, ref: true } } },
+    include: {
+      case: { select: { id: true, organisationId: true, ref: true, archivedAt: true } },
+    },
   });
 }
 
@@ -672,9 +686,12 @@ export async function deleteCaseAttachment(
   });
   if (!att) return null;
   if (att.case.archivedAt) {
-    throw Object.assign(new Error(CASE_ARCHIVED_ERROR.message), {
-      status: CASE_ARCHIVED_ERROR.status,
-      code: CASE_ARCHIVED_ERROR.code,
+    const err = caseArchivedWriteError(
+      opts?.organisationId ? "client" : "admin"
+    );
+    throw Object.assign(new Error(err.message), {
+      status: err.status,
+      code: err.code,
     });
   }
 
