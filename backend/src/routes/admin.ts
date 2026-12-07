@@ -75,7 +75,7 @@ router.get("/organisations", async (req, res) => {
         select: {
           employees: true,
           documents: true,
-          cases: { where: { status: { not: "closed" } } },
+          cases: { where: { status: { not: "closed" }, archivedAt: null } },
         },
       },
     },
@@ -128,7 +128,7 @@ router.get("/organisations/:id", async (req, res) => {
         select: {
           employees: true,
           documents: true,
-          cases: { where: { status: { not: "closed" } } },
+          cases: { where: { status: { not: "closed" }, archivedAt: null } },
         },
       },
     },
@@ -151,6 +151,7 @@ router.get("/organisations/:id", async (req, res) => {
         ref: true,
         title: true,
         status: true,
+        archivedAt: true,
         updatedAt: true,
       },
     }),

@@ -589,22 +589,33 @@ const AdminOrganisationProfilePage = () => {
     })) || [];
 
   const caseRows: ProfileActivityRow[] =
-    org?.recentCases.map((c) => ({
-      id: c.id,
-      title: c.ref,
-      meta: c.title,
-      badge: statusLabel(c.status),
-      badgeTone: caseBadgeTone(c.status),
-      actions: (
-        <IconButton
-          href={`/admin/cases/${c.id}`}
-          label="Open case"
-          aria-label={`Open case ${c.ref}`}
-        >
-          <Briefcase size={15} strokeWidth={1.75} />
-        </IconButton>
-      ),
-    })) || [];
+    org?.recentCases.map((c) => {
+      const archived = Boolean(c.archivedAt);
+      return {
+        id: c.id,
+        title: c.ref,
+        meta: c.title,
+        badge: archived ? "Archived" : statusLabel(c.status),
+        badgeTone: archived ? ("muted" as const) : caseBadgeTone(c.status),
+        actions: archived ? (
+          <IconButton
+            label="Archived — restore from Cases → Show archived"
+            aria-label={`Case ${c.ref} is archived`}
+            disabled
+          >
+            <Briefcase size={15} strokeWidth={1.75} />
+          </IconButton>
+        ) : (
+          <IconButton
+            href={`/admin/cases/${c.id}`}
+            label="Open case"
+            aria-label={`Open case ${c.ref}`}
+          >
+            <Briefcase size={15} strokeWidth={1.75} />
+          </IconButton>
+        ),
+      };
+    }) || [];
 
   return (
     <AppShell user={user} nav={adminNav} title={org?.name || "Client profile"}>

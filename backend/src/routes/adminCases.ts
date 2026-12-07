@@ -14,11 +14,12 @@ import {
   addCaseMessage,
   archiveCase,
   bulkCases,
+  bulkHardDeleteCases,
   createCase,
-  deleteCase,
   deleteCaseAttachment,
   getCase,
   getCaseAttachment,
+  hardDeleteCase,
   listCases,
   restoreCase,
   updateCase,
@@ -29,6 +30,17 @@ import { recordAuditFromReq } from "../services/audit";
 
 const router = Router();
 router.use(requireAuth, requireAdmin, requirePasswordSettled);
+
+function serviceError(err: unknown, res: import("express").Response) {
+  const e = err as { status?: number; code?: string; message?: string };
+  return res.status(e.status || 500).json({
+    success: false,
+    error: {
+      code: e.code || "SERVER_ERROR",
+      message: e.message || "Unexpected error",
+    },
+  });
+}
 
 const multiUpload = makeMultiUpload("files", 5);
 
@@ -334,8 +346,10 @@ router.patch("/cases/:id/status", async (req, res) => {
 });
 
 const bulkCaseSchema = z.object({
-  action: z.enum(["close", "archive", "restore"]),
+  action: z.enum(["close", "archive", "restore", "delete"]),
   ids: z.array(z.string().min(1)).min(1).max(50),
+  /** Required for action=delete — must be exactly DELETE */
+  confirmPhrase: z.string().optional(),
 });
 
 router.post("/cases/bulk", async (req, res) => {
@@ -348,6 +362,27 @@ router.post("/cases/bulk", async (req, res) => {
         message: parsed.error.issues[0]?.message || "Invalid bulk case payload",
       },
     });
+  }
+
+  if (parsed.data.action === "delete") {
+    try {
+      const result = await bulkHardDeleteCases({
+        ids: parsed.data.ids,
+        confirmPhrase: parsed.data.confirmPhrase || "",
+      });
+      const deletedCount = result.deleted.length;
+      const failedCount = result.failed.length;
+      return res.status(failedCount > 0 && deletedCount === 0 ? 400 : 200).json({
+        success: true,
+        data: result,
+        message:
+          failedCount === 0
+            ? `Permanently deleted ${deletedCount} case(s)`
+            : `Deleted ${deletedCount}; ${failedCount} could not be deleted`,
+      });
+    } catch (err) {
+      return serviceError(err, res);
+    }
   }
 
   const result = await bulkCases({
@@ -449,36 +484,61 @@ router.get("/case-attachments/:id/download", async (req, res) => {
 });
 
 router.delete("/case-attachments/:id", async (req, res) => {
-  const deleted = await deleteCaseAttachment(req.params.id);
-  if (!deleted) {
-    return res.status(404).json({
-      success: false,
-      error: { code: "NOT_FOUND", message: "Attachment not found" },
+  try {
+    const deleted = await deleteCaseAttachment(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({
+        success: false,
+        error: { code: "NOT_FOUND", message: "Attachment not found" },
+      });
+    }
+    void recordAuditFromReq(req, {
+      action: "case.attachment_delete",
+      entityType: "case_attachment",
+      entityId: deleted.id,
+      organisationId: deleted.case.organisationId,
+      summary: `Deleted attachment “${deleted.fileName}” from case ${deleted.case.ref}`,
     });
+    return res.status(200).json({
+      success: true,
+      data: { id: deleted.id },
+      message: "File removed",
+    });
+  } catch (err) {
+    return serviceError(err, res);
   }
-  void recordAuditFromReq(req, {
-    action: "case.attachment_delete",
-    entityType: "case_attachment",
-    entityId: deleted.id,
-    organisationId: deleted.case.organisationId,
-    summary: `Deleted attachment “${deleted.fileName}” from case ${deleted.case.ref}`,
-  });
-  return res.status(200).json({
-    success: true,
-    data: { id: deleted.id },
-    message: "File removed",
-  });
+});
+
+const deleteCaseSchema = z.object({
+  confirmRef: z.string().min(1),
 });
 
 router.delete("/cases/:id", async (req, res) => {
-  const deleted = await deleteCase(req.params.id);
-  if (!deleted) {
-    return res.status(404).json({
+  const parsed = deleteCaseSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
       success: false,
-      error: { code: "NOT_FOUND", message: "Case not found" },
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Type the case reference to confirm permanent deletion",
+      },
     });
   }
-  return res.status(200).json({ success: true, data: { id: deleted.id }, message: "Case deleted" });
+
+  try {
+    const deleted = await hardDeleteCase({
+      caseId: String(req.params.id),
+      confirmRef: parsed.data.confirmRef,
+      requireArchived: true,
+    });
+    return res.status(200).json({
+      success: true,
+      data: { case: deleted },
+      message: `${deleted.ref} permanently deleted`,
+    });
+  } catch (err) {
+    return serviceError(err, res);
+  }
 });
 
 export default router;

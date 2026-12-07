@@ -120,10 +120,13 @@ function AdminCaseDetailInner() {
   useEffect(() => {
     if (!c || loading || editUrlConsumed) return;
     if (searchParams.get("edit") === "1") {
-      setEditOpen(true);
+      if (!c.archivedAt) setEditOpen(true);
       setEditUrlConsumed(true);
+      if (c.archivedAt) clearEditQuery();
     }
-  }, [c, loading, searchParams, editUrlConsumed]);
+  }, [c, loading, searchParams, editUrlConsumed, clearEditQuery]);
+
+  const isArchived = Boolean(c?.archivedAt);
 
   async function onStatus(e: FormEvent) {
     e.preventDefault();
@@ -316,17 +319,22 @@ function AdminCaseDetailInner() {
                   <span className={`status-pill status-pill-${caseBadgeTone(c.status)}`}>
                     {statusLabel(c.status)}
                   </span>
+                  {isArchived ? (
+                    <span className="status-pill status-pill-muted">Archived</span>
+                  ) : null}
                 </div>
               </div>
             </div>
             <div className="profile-hub-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => setEditOpen(true)}
-              >
-                Edit overview
-              </button>
+              {!isArchived ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setEditOpen(true)}
+                >
+                  Edit overview
+                </button>
+              ) : null}
               <RowActionsMenu
                 label={`Actions for ${c.ref}`}
                 items={[
@@ -355,7 +363,7 @@ function AdminCaseDetailInner() {
                     disabled: !empId,
                     onSelect: () => router.push(`/admin/employees/${empId}`),
                   },
-                  ...(c.archivedAt
+                  ...(isArchived
                     ? [
                         {
                           id: "restore",
@@ -364,6 +372,12 @@ function AdminCaseDetailInner() {
                           separatorBefore: true,
                           disabled: busy,
                           onSelect: () => void restoreCase(),
+                        },
+                        {
+                          id: "archived-list",
+                          label: "Show archived cases",
+                          icon: <Archive size={14} strokeWidth={1.75} />,
+                          onSelect: () => router.push("/admin/cases?archived=1"),
                         },
                       ]
                     : [
@@ -381,6 +395,14 @@ function AdminCaseDetailInner() {
               />
             </div>
           </div>
+
+          {isArchived ? (
+            <p className="lead archive-hint" role="status">
+              This case is <strong>archived</strong> and read-only. Restore it to edit,
+              publish updates, or change status. Use <strong>Delete now</strong> from Cases
+              → Show archived to remove it permanently.
+            </p>
+          ) : null}
 
           <div className="case-hub-layout">
             <div className="case-hub-main">
@@ -461,7 +483,7 @@ function AdminCaseDetailInner() {
                     )
                   )}
 
-                  {hasEmptyDetails ? (
+                  {hasEmptyDetails && !isArchived ? (
                     <div className="case-overview-complete">
                       <button
                         type="button"
@@ -513,14 +535,16 @@ function AdminCaseDetailInner() {
                             >
                               <Download size={16} strokeWidth={1.75} />
                             </IconButton>
-                            <IconButton
-                              label={`Remove ${a.fileName}`}
-                              danger
-                              disabled={busy}
-                              onClick={() => onDeleteAttachment(a.id, a.fileName)}
-                            >
-                              <Trash2 size={16} strokeWidth={1.75} />
-                            </IconButton>
+                            {!isArchived ? (
+                              <IconButton
+                                label={`Remove ${a.fileName}`}
+                                danger
+                                disabled={busy}
+                                onClick={() => onDeleteAttachment(a.id, a.fileName)}
+                              >
+                                <Trash2 size={16} strokeWidth={1.75} />
+                              </IconButton>
+                            ) : null}
                           </div>
                         </li>
                       ))}
@@ -531,6 +555,7 @@ function AdminCaseDetailInner() {
 
               <CaseTimeline messages={messages} role="admin" />
 
+              {!isArchived ? (
               <section className="panel case-hub-panel case-composer">
                 <form onSubmit={onMessage} className="form-compact">
                   <h3>Publish update</h3>
@@ -616,6 +641,7 @@ function AdminCaseDetailInner() {
                   </button>
                 </form>
               </section>
+              ) : null}
             </div>
 
             <aside className="case-hub-aside">
@@ -623,31 +649,37 @@ function AdminCaseDetailInner() {
                 <h2>Case information</h2>
                 <div className="case-aside-block">
                   <span className="profile-meta-label">Case status</span>
-                  <form onSubmit={onStatus} className="case-status-form form-compact">
-                    <div className="field">
-                      <label htmlFor="case-status" className="sr-only">
-                        Update status
-                      </label>
-                      <PortalSelect
-                        id="case-status"
-                        aria-label="Case status"
-                        size="sm"
-                        value={status}
-                        options={CASE_STATUSES.map((s) => ({
-                          value: s.value,
-                          label: s.label,
-                        }))}
-                        onChange={setStatus}
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      className="btn btn-primary btn-sm"
-                      disabled={statusSaving || status === c.status}
-                    >
-                      {statusSaving ? "Saving…" : "Save status"}
-                    </button>
-                  </form>
+                  {isArchived ? (
+                    <p className="case-aside-note" style={{ margin: "6px 0 0" }}>
+                      {statusLabel(c.status)} (frozen while archived)
+                    </p>
+                  ) : (
+                    <form onSubmit={onStatus} className="case-status-form form-compact">
+                      <div className="field">
+                        <label htmlFor="case-status" className="sr-only">
+                          Update status
+                        </label>
+                        <PortalSelect
+                          id="case-status"
+                          aria-label="Case status"
+                          size="sm"
+                          value={status}
+                          options={CASE_STATUSES.map((s) => ({
+                            value: s.value,
+                            label: s.label,
+                          }))}
+                          onChange={setStatus}
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="btn btn-primary btn-sm"
+                        disabled={statusSaving || status === c.status}
+                      >
+                        {statusSaving ? "Saving…" : "Save status"}
+                      </button>
+                    </form>
+                  )}
                 </div>
                 <div className="case-aside-block">
                   <span className="profile-meta-label">Latest private note</span>
@@ -656,28 +688,36 @@ function AdminCaseDetailInner() {
                       ? privateNotes[privateNotes.length - 1].body
                       : "No private notes yet."}
                   </p>
-                  <p className="lead" style={{ margin: "0 0 8px", fontSize: "0.72rem" }}>
-                    Same as Admin-only in Publish update — appears in the timeline, not a separate notepad.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      setVisibility("admin_only");
-                      const el = document.getElementById("case-msg");
-                      el?.scrollIntoView({ behavior: "smooth", block: "center" });
-                      el?.focus();
-                    }}
-                  >
-                    + Write private note
-                  </button>
+                  {!isArchived ? (
+                    <>
+                      <p className="lead" style={{ margin: "0 0 8px", fontSize: "0.72rem" }}>
+                        Same as Admin-only in Publish update — appears in the timeline, not a
+                        separate notepad.
+                      </p>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setVisibility("admin_only");
+                          const el = document.getElementById("case-msg");
+                          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                          el?.focus();
+                        }}
+                      >
+                        + Write private note
+                      </button>
+                    </>
+                  ) : null}
                 </div>
-                <div className="case-aside-block">
-                  <span className="profile-meta-label">Notifications</span>
-                  <p className="lead" style={{ margin: "4px 0 0", fontSize: "0.78rem" }}>
-                    Client-visible updates notify portal users. Private notes stay admin-only.
-                  </p>
-                </div>
+                {!isArchived ? (
+                  <div className="case-aside-block">
+                    <span className="profile-meta-label">Notifications</span>
+                    <p className="lead" style={{ margin: "4px 0 0", fontSize: "0.78rem" }}>
+                      Client-visible updates notify portal users. Private notes stay
+                      admin-only.
+                    </p>
+                  </div>
+                ) : null}
               </section>
             </aside>
           </div>

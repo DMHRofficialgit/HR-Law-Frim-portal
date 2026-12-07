@@ -15,11 +15,13 @@ import {
   Layers,
   Mail,
   Plus,
+  Trash2,
   Users,
 } from "lucide-react";
 import { AppShell } from "../../../../components/AppShell";
 import { EmployeeFormDialog } from "../../../../components/EmployeeFormDialog";
 import { IconButton } from "../../../../components/IconButton";
+import { OrgDeleteDialog } from "../../../../components/OrgDeleteDialog";
 import {
   ProfileActivityPanel,
   type ProfileActivityRow,
@@ -53,6 +55,8 @@ function AdminEmployeeDetailInner() {
   const [error, setError] = useState("");
   const [editOpen, setEditOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -140,6 +144,32 @@ function AdminEmployeeDetailInner() {
     router.push("/admin/employees?archived=1");
   }
 
+  async function hardDeleteEmployee(confirmName: string) {
+    if (!employee) return;
+    setDeleteBusy(true);
+    try {
+      const result = await apiFetch<{ employee: { id: string; name: string } }>(
+        `/admin/employees/${employee.id}`,
+        {
+          method: "DELETE",
+          token: getToken(),
+          body: JSON.stringify({ confirmName }),
+        }
+      );
+      if (!result.success) {
+        toastError(result.error.message);
+        return;
+      }
+      toastSuccess(`${employee.name} permanently deleted.`);
+      setDeleteOpen(false);
+      router.push("/admin/employees?archived=1");
+    } catch {
+      toastError("Unable to delete employee.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
   async function restoreEmployee() {
     if (!employee) return;
     setBusy(true);
@@ -182,22 +212,33 @@ function AdminEmployeeDetailInner() {
 
   const caseRows: ProfileActivityRow[] = useMemo(
     () =>
-      cases.map((c) => ({
-        id: c.id,
-        title: c.ref,
-        meta: c.title,
-        badge: statusLabel(c.status),
-        badgeTone: caseBadgeTone(c.status),
-        actions: (
-          <IconButton
-            href={`/admin/cases/${c.id}`}
-            label="Open case"
-            aria-label={`Open case ${c.ref}`}
-          >
-            <Briefcase size={15} strokeWidth={1.75} />
-          </IconButton>
-        ),
-      })),
+      cases.map((c) => {
+        const archived = Boolean(c.archivedAt);
+        return {
+          id: c.id,
+          title: c.ref,
+          meta: c.title,
+          badge: archived ? "Archived" : statusLabel(c.status),
+          badgeTone: archived ? ("muted" as const) : caseBadgeTone(c.status),
+          actions: archived ? (
+            <IconButton
+              label="Archived — restore from Cases → Show archived"
+              aria-label={`Case ${c.ref} is archived`}
+              disabled
+            >
+              <Briefcase size={15} strokeWidth={1.75} />
+            </IconButton>
+          ) : (
+            <IconButton
+              href={`/admin/cases/${c.id}`}
+              label="Open case"
+              aria-label={`Open case ${c.ref}`}
+            >
+              <Briefcase size={15} strokeWidth={1.75} />
+            </IconButton>
+          ),
+        };
+      }),
     [cases]
   );
 
@@ -286,6 +327,21 @@ function AdminEmployeeDetailInner() {
                           separatorBefore: true,
                           disabled: busy,
                           onSelect: () => void restoreEmployee(),
+                        },
+                        {
+                          id: "delete",
+                          label:
+                            linkedCaseCount > 0
+                              ? "Delete now (has cases)"
+                              : "Delete now",
+                          icon: <Trash2 size={14} strokeWidth={1.75} />,
+                          tone: "danger" as const,
+                          disabled: busy || deleteBusy || linkedCaseCount > 0,
+                          title:
+                            linkedCaseCount > 0
+                              ? "Cannot delete while linked to cases — restore only, or remove case links first"
+                              : "Permanently delete this archived employee",
+                          onSelect: () => setDeleteOpen(true),
                         },
                       ]
                     : [
@@ -450,6 +506,28 @@ function AdminEmployeeDetailInner() {
             onSaved={(updated) => {
               setEmployee((prev) => (prev ? { ...prev, ...updated } : updated));
               void load();
+            }}
+          />
+
+          <OrgDeleteDialog
+            open={deleteOpen}
+            mode="single"
+            titleName={employee.name}
+            expectedConfirm={employee.name}
+            confirmFieldLabel="Type the employee name to confirm"
+            description={
+              <>
+                This permanently removes <strong>{employee.name}</strong> now (before the
+                30-day auto-purge). Employees with linked cases cannot be deleted. This
+                cannot be undone.
+              </>
+            }
+            busy={deleteBusy}
+            onClose={() => {
+              if (!deleteBusy) setDeleteOpen(false);
+            }}
+            onConfirm={(typed) => {
+              void hardDeleteEmployee(typed);
             }}
           />
         </>

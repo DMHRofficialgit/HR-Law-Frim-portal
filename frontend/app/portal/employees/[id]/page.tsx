@@ -147,22 +147,24 @@ function PortalEmployeeDetailInner() {
 
   const caseRows: ProfileActivityRow[] = useMemo(
     () =>
-      cases.map((c) => ({
-        id: c.id,
-        title: c.ref,
-        meta: c.title,
-        badge: statusLabel(c.status),
-        badgeTone: caseBadgeTone(c.status),
-        actions: (
-          <IconButton
-            href={`/portal/cases/${c.id}`}
-            label="Open case"
-            aria-label={`Open case ${c.ref}`}
-          >
-            <Briefcase size={15} strokeWidth={1.75} />
-          </IconButton>
-        ),
-      })),
+      cases
+        .filter((c) => !c.archivedAt)
+        .map((c) => ({
+          id: c.id,
+          title: c.ref,
+          meta: c.title,
+          badge: statusLabel(c.status),
+          badgeTone: caseBadgeTone(c.status),
+          actions: (
+            <IconButton
+              href={`/portal/cases/${c.id}`}
+              label="Open case"
+              aria-label={`Open case ${c.ref}`}
+            >
+              <Briefcase size={15} strokeWidth={1.75} />
+            </IconButton>
+          ),
+        })),
     [cases]
   );
 

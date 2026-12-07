@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ReactElement,
+  type ReactNode,
 } from "react";
 
 export type OrgDeleteDialogMode = "single" | "bulk";
@@ -14,10 +15,14 @@ export type OrgDeleteDialogMode = "single" | "bulk";
 type OrgDeleteDialogProps = {
   open: boolean;
   mode: OrgDeleteDialogMode;
-  /** Organisation display name (single) or count label (bulk). */
+  /** Organisation/case display name (single) or count label (bulk). */
   titleName: string;
-  /** Exact string the admin must type (org name or DELETE). */
+  /** Exact string the admin must type (org name, case ref, or DELETE). */
   expectedConfirm: string;
+  /** Override default org-oriented body copy (e.g. cases). */
+  description?: ReactNode;
+  /** Override single-mode field label (default: organisation name). */
+  confirmFieldLabel?: string;
   busy?: boolean;
   onClose: () => void;
   onConfirm: (typed: string) => void;
@@ -28,6 +33,8 @@ export const OrgDeleteDialog = ({
   mode,
   titleName,
   expectedConfirm,
+  description,
+  confirmFieldLabel,
   busy = false,
   onClose,
   onConfirm,
@@ -63,7 +70,22 @@ export const OrgDeleteDialog = ({
   const label =
     mode === "bulk"
       ? `Type ${expectedConfirm} to permanently delete ${titleName}`
-      : `Type the organisation name to confirm`;
+      : confirmFieldLabel || "Type the organisation name to confirm";
+
+  const defaultDescription =
+    mode === "bulk" ? (
+      <>
+        This permanently removes {titleName} now (before the 30-day auto-purge),
+        including client logins, documents, cases, and signatures. This cannot be
+        undone.
+      </>
+    ) : (
+      <>
+        This permanently removes <strong>{titleName}</strong> now (before the
+        30-day auto-purge), including client logins, documents, cases, and
+        signatures. This cannot be undone.
+      </>
+    );
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -102,19 +124,7 @@ export const OrgDeleteDialog = ({
             Delete permanently?
           </h2>
           <p id={descId} className="lead confirm-dialog-desc">
-            {mode === "bulk" ? (
-              <>
-                This permanently removes {titleName} now (before the 30-day
-                auto-purge), including client logins, documents, cases, and
-                signatures. This cannot be undone.
-              </>
-            ) : (
-              <>
-                This permanently removes <strong>{titleName}</strong> now
-                (before the 30-day auto-purge), including client logins,
-                documents, cases, and signatures. This cannot be undone.
-              </>
-            )}
+            {description ?? defaultDescription}
           </p>
           <label className="field">
             <span className="field-label">{label}</span>

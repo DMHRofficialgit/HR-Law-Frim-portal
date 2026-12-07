@@ -12,9 +12,11 @@ import {
   Eye,
   Inbox,
   Pencil,
+  Trash2,
 } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { CaseFormDialog } from "../../../components/CaseFormDialog";
+import { OrgDeleteDialog } from "../../../components/OrgDeleteDialog";
 import { PortalSearch } from "../../../components/PortalSearch";
 import { PortalSelect } from "../../../components/PortalSelect";
 import { RowActionsMenu } from "../../../components/RowActionsMenu";
@@ -38,6 +40,8 @@ import {
 import { adminNav } from "../../../lib/nav";
 
 type OrgOption = { id: string; name: string };
+
+const BULK_DELETE_PHRASE = "DELETE";
 
 function AdminCasesInner() {
   const router = useRouter();
@@ -66,6 +70,9 @@ function AdminCasesInner() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [showArchived, setShowArchived] = useState(archivedFromUrl);
+  const [deleteTarget, setDeleteTarget] = useState<CaseRow | null>(null);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -223,6 +230,83 @@ function AdminCasesInner() {
     await load();
   }
 
+  async function hardDeleteOne(c: CaseRow, confirmRef: string) {
+    setDeleteBusy(true);
+    try {
+      const result = await apiFetch<{ case: { id: string; ref: string } }>(
+        `/admin/cases/${c.id}`,
+        {
+          method: "DELETE",
+          token: getToken(),
+          body: JSON.stringify({ confirmRef }),
+        }
+      );
+      if (!result.success) {
+        toastError(result.error.message);
+        return;
+      }
+      toastSuccess(`${c.ref} permanently deleted.`);
+      setDeleteTarget(null);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(c.id);
+        return next;
+      });
+      await load();
+    } catch {
+      toastError("Unable to delete case.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
+  async function runBulkDelete(confirmPhrase: string) {
+    const ids = filtered
+      .filter((c) => selectedIds.has(c.id) && Boolean(c.archivedAt))
+      .map((c) => c.id);
+    if (ids.length === 0) {
+      toastError("Only archived cases can be permanently deleted.");
+      return;
+    }
+    setDeleteBusy(true);
+    try {
+      const result = await apiFetch<{
+        deleted: Array<{ id: string; ref: string }>;
+        failed: Array<{ id: string; message: string }>;
+      }>("/admin/cases/bulk", {
+        method: "POST",
+        token: getToken(),
+        body: JSON.stringify({
+          action: "delete",
+          ids,
+          confirmPhrase,
+        }),
+      });
+      if (!result.success) {
+        toastError(result.error.message);
+        return;
+      }
+      const deletedCount = result.data.deleted.length;
+      const failedCount = result.data.failed.length;
+      if (deletedCount > 0) {
+        toastSuccess(`Permanently deleted ${deletedCount}.`);
+      }
+      if (failedCount > 0) {
+        toastError(
+          result.data.failed[0]?.message ||
+            `${failedCount} case(s) could not be deleted.`
+        );
+      }
+      setBulkDeleteOpen(false);
+      setSelectedIds(new Set());
+      await load();
+    } catch {
+      toastError("Unable to delete cases.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
   async function runBulk(action: "close" | "archive" | "restore") {
     const ids =
       action === "close"
@@ -363,8 +447,9 @@ function AdminCasesInner() {
 
         {showArchived ? (
           <p className="lead archive-hint">
-            Archived cases are hidden from active work. Use <strong>Restore</strong> within 30
-            days or they are permanently removed with their files.
+            Archived cases are frozen (no edits or client work) until restored. Use{" "}
+            <strong>Restore</strong> to reopen, or <strong>Delete now</strong> to remove them
+            immediately with their files. Otherwise they are permanently removed after 30 days.
           </p>
         ) : null}
 
@@ -474,15 +559,26 @@ function AdminCasesInner() {
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    disabled={selectedCount === 0 || bulkBusy}
-                    onClick={() => void runBulk("restore")}
-                  >
-                    <ArchiveRestore size={14} strokeWidth={1.75} aria-hidden />
-                    Restore
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={selectedCount === 0 || bulkBusy}
+                      onClick={() => void runBulk("restore")}
+                    >
+                      <ArchiveRestore size={14} strokeWidth={1.75} aria-hidden />
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm docs-btn-danger"
+                      disabled={selectedCount === 0 || bulkBusy || deleteBusy}
+                      onClick={() => setBulkDeleteOpen(true)}
+                    >
+                      <Trash2 size={14} strokeWidth={1.75} aria-hidden />
+                      Delete now
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -585,6 +681,14 @@ function AdminCasesInner() {
                                     disabled: busyId === c.id,
                                     onSelect: () => void restoreOne(c),
                                   },
+                                  {
+                                    id: "delete",
+                                    label: "Delete now",
+                                    icon: <Trash2 size={14} strokeWidth={1.75} />,
+                                    tone: "danger" as const,
+                                    disabled: busyId === c.id || deleteBusy,
+                                    onSelect: () => setDeleteTarget(c),
+                                  },
                                 ]
                               : [
                                   {
@@ -621,6 +725,49 @@ function AdminCasesInner() {
         onSaved={(created) => {
           setDialogOpen(false);
           router.push(`/admin/cases/${created.id}`);
+        }}
+      />
+
+      <OrgDeleteDialog
+        open={Boolean(deleteTarget)}
+        mode="single"
+        titleName={deleteTarget?.ref || ""}
+        expectedConfirm={deleteTarget?.ref || ""}
+        confirmFieldLabel="Type the case reference to confirm"
+        description={
+          <>
+            This permanently removes <strong>{deleteTarget?.ref}</strong> now (before the
+            30-day auto-purge), including messages and files. The client will lose access
+            immediately. This cannot be undone.
+          </>
+        }
+        busy={deleteBusy}
+        onClose={() => {
+          if (!deleteBusy) setDeleteTarget(null);
+        }}
+        onConfirm={(typed) => {
+          if (deleteTarget) void hardDeleteOne(deleteTarget, typed);
+        }}
+      />
+
+      <OrgDeleteDialog
+        open={bulkDeleteOpen}
+        mode="bulk"
+        titleName={`${selectedCount} archived case${selectedCount === 1 ? "" : "s"}`}
+        expectedConfirm={BULK_DELETE_PHRASE}
+        description={
+          <>
+            This permanently removes {selectedCount} archived case
+            {selectedCount === 1 ? "" : "s"} now (before the 30-day auto-purge), including
+            messages and files. Clients lose access immediately. This cannot be undone.
+          </>
+        }
+        busy={deleteBusy}
+        onClose={() => {
+          if (!deleteBusy) setBulkDeleteOpen(false);
+        }}
+        onConfirm={(typed) => {
+          void runBulkDelete(typed);
         }}
       />
     </AppShell>

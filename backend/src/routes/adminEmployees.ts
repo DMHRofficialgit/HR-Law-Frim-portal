@@ -6,9 +6,10 @@ import { requireAuth, requireAdmin, requirePasswordSettled } from "../middleware
 import {
   archiveEmployee,
   bulkEmployees,
+  bulkHardDeleteEmployees,
   createEmployee,
-  deleteEmployee,
   getEmployeeById,
+  hardDeleteEmployee,
   listEmployees,
   restoreEmployee,
   updateEmployee,
@@ -17,6 +18,17 @@ import { recordAuditFromReq } from "../services/audit";
 
 const router = Router();
 router.use(requireAuth, requireAdmin, requirePasswordSettled);
+
+function serviceError(err: unknown, res: import("express").Response) {
+  const e = err as { status?: number; code?: string; message?: string };
+  return res.status(e.status || 500).json({
+    success: false,
+    error: {
+      code: e.code || "SERVER_ERROR",
+      message: e.message || "Unexpected error",
+    },
+  });
+}
 
 const orgIdSchema = z.string().uuid();
 const idSchema = z.string().uuid();
@@ -331,27 +343,36 @@ router.patch("/employees/:id", async (req, res) => {
   }
 });
 
+const deleteEmployeeSchema = z.object({
+  confirmName: z.string().min(1),
+});
+
 router.delete("/organisations/:organisationId/employees/:id", async (req, res) => {
-  const { organisationId, id } = req.params;
-  const result = await deleteEmployee(organisationId, id);
-  if (!result.ok && result.reason === "not_found") {
-    return res.status(404).json({
-      success: false,
-      error: { code: "NOT_FOUND", message: "Employee not found" },
-    });
-  }
-  if (!result.ok && result.reason === "has_cases") {
-    return res.status(409).json({
+  const parsed = deleteEmployeeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
       success: false,
       error: {
-        code: "HAS_CASES",
-        message: "This employee has linked cases. Deactivate instead of deleting.",
+        code: "VALIDATION_ERROR",
+        message: "Type the employee name to confirm permanent deletion",
       },
     });
   }
-  return res
-    .status(200)
-    .json({ success: true, data: { id: result.employee.id }, message: "Employee deleted" });
+  try {
+    const result = await hardDeleteEmployee({
+      employeeId: String(req.params.id),
+      organisationId: String(req.params.organisationId),
+      confirmName: parsed.data.confirmName,
+      requireArchived: true,
+    });
+    return res.status(200).json({
+      success: true,
+      data: { employee: result },
+      message: `${result.name} permanently deleted`,
+    });
+  } catch (err) {
+    return serviceError(err, res);
+  }
 });
 
 router.delete("/employees/:id", async (req, res) => {
@@ -361,31 +382,37 @@ router.delete("/employees/:id", async (req, res) => {
       error: { code: "VALIDATION_ERROR", message: "Invalid employee id" },
     });
   }
-  const existing = await getEmployeeById(req.params.id);
-  if (!existing) {
-    return res.status(404).json({
-      success: false,
-      error: { code: "NOT_FOUND", message: "Employee not found" },
-    });
-  }
-  const result = await deleteEmployee(existing.organisationId, existing.id);
-  if (!result.ok && result.reason === "has_cases") {
-    return res.status(409).json({
+  const parsed = deleteEmployeeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
       success: false,
       error: {
-        code: "HAS_CASES",
-        message: "This employee has linked cases. Deactivate instead of deleting.",
+        code: "VALIDATION_ERROR",
+        message: "Type the employee name to confirm permanent deletion",
       },
     });
   }
-  return res
-    .status(200)
-    .json({ success: true, data: { id: existing.id }, message: "Employee deleted" });
+  try {
+    const result = await hardDeleteEmployee({
+      employeeId: String(req.params.id),
+      confirmName: parsed.data.confirmName,
+      requireArchived: true,
+    });
+    return res.status(200).json({
+      success: true,
+      data: { employee: result },
+      message: `${result.name} permanently deleted`,
+    });
+  } catch (err) {
+    return serviceError(err, res);
+  }
 });
 
 const bulkEmployeeSchema = z.object({
-  action: z.enum(["activate", "deactivate", "archive", "restore"]),
+  action: z.enum(["activate", "deactivate", "archive", "restore", "delete"]),
   ids: z.array(z.string().min(1)).min(1).max(50),
+  /** Required for action=delete — must be exactly DELETE */
+  confirmPhrase: z.string().optional(),
 });
 
 router.post("/employees/bulk", async (req, res) => {
@@ -400,22 +427,39 @@ router.post("/employees/bulk", async (req, res) => {
     });
   }
 
+  if (parsed.data.action === "delete") {
+    try {
+      const result = await bulkHardDeleteEmployees({
+        ids: parsed.data.ids,
+        confirmPhrase: parsed.data.confirmPhrase || "",
+      });
+      const deletedCount = result.deleted.length;
+      const failedCount = result.failed.length;
+      return res.status(failedCount > 0 && deletedCount === 0 ? 400 : 200).json({
+        success: true,
+        data: result,
+        message:
+          failedCount === 0
+            ? `Permanently deleted ${deletedCount} employee(s)`
+            : `Deleted ${deletedCount}; ${failedCount} could not be deleted`,
+      });
+    } catch (err) {
+      return serviceError(err, res);
+    }
+  }
+
   try {
-    const result = await bulkEmployees(parsed.data);
+    const result = await bulkEmployees({
+      action: parsed.data.action,
+      ids: parsed.data.ids,
+    });
     return res.status(200).json({
       success: true,
       data: result,
       message: `${parsed.data.action}: updated ${result.updated}, skipped ${result.skipped}, failed ${result.failed.length}`,
     });
   } catch (err) {
-    const e = err as { status?: number; code?: string; message?: string };
-    return res.status(e.status || 500).json({
-      success: false,
-      error: {
-        code: e.code || "SERVER_ERROR",
-        message: e.message || "Unexpected error",
-      },
-    });
+    return serviceError(err, res);
   }
 });
 

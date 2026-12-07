@@ -3,9 +3,18 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Archive, ArchiveRestore, Ban, CircleCheck, Eye, Pencil } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  Ban,
+  CircleCheck,
+  Eye,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { EmployeeFormDialog } from "../../../components/EmployeeFormDialog";
+import { OrgDeleteDialog } from "../../../components/OrgDeleteDialog";
 import { PortalSearch } from "../../../components/PortalSearch";
 import { PortalSelect } from "../../../components/PortalSelect";
 import { RowActionsMenu } from "../../../components/RowActionsMenu";
@@ -24,6 +33,8 @@ import {
 import { adminNav } from "../../../lib/nav";
 
 type OrgOption = { id: string; name: string };
+
+const BULK_DELETE_PHRASE = "DELETE";
 
 function AdminEmployeesInner() {
   const router = useRouter();
@@ -47,6 +58,9 @@ function AdminEmployeesInner() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [showArchived, setShowArchived] = useState(archivedFromUrl);
+  const [deleteTarget, setDeleteTarget] = useState<EmployeeRow | null>(null);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -211,6 +225,90 @@ function AdminEmployeesInner() {
     await load();
   }
 
+  async function hardDeleteOne(emp: EmployeeRow, confirmName: string) {
+    setDeleteBusy(true);
+    try {
+      const result = await apiFetch<{ employee: { id: string; name: string } }>(
+        `/admin/employees/${emp.id}`,
+        {
+          method: "DELETE",
+          token: getToken(),
+          body: JSON.stringify({ confirmName }),
+        }
+      );
+      if (!result.success) {
+        toastError(result.error.message);
+        return;
+      }
+      toastSuccess(`${emp.name} permanently deleted.`);
+      setDeleteTarget(null);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(emp.id);
+        return next;
+      });
+      await load();
+    } catch {
+      toastError("Unable to delete employee.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
+  async function runBulkDelete(confirmPhrase: string) {
+    const ids = filtered
+      .filter(
+        (e) =>
+          selectedIds.has(e.id) &&
+          Boolean(e.archivedAt) &&
+          (e._count?.cases ?? 0) === 0
+      )
+      .map((e) => e.id);
+    if (ids.length === 0) {
+      toastError(
+        "Only archived employees with no linked cases can be permanently deleted."
+      );
+      return;
+    }
+    setDeleteBusy(true);
+    try {
+      const result = await apiFetch<{
+        deleted: Array<{ id: string; name: string }>;
+        failed: Array<{ id: string; message: string }>;
+      }>("/admin/employees/bulk", {
+        method: "POST",
+        token: getToken(),
+        body: JSON.stringify({
+          action: "delete",
+          ids,
+          confirmPhrase,
+        }),
+      });
+      if (!result.success) {
+        toastError(result.error.message);
+        return;
+      }
+      const deletedCount = result.data.deleted.length;
+      const failedCount = result.data.failed.length;
+      if (deletedCount > 0) {
+        toastSuccess(`Permanently deleted ${deletedCount}.`);
+      }
+      if (failedCount > 0) {
+        toastError(
+          result.data.failed[0]?.message ||
+            `${failedCount} employee(s) could not be deleted.`
+        );
+      }
+      setBulkDeleteOpen(false);
+      setSelectedIds(new Set());
+      await load();
+    } catch {
+      toastError("Unable to delete employees.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
   async function runBulk(
     action: "activate" | "deactivate" | "archive" | "restore"
   ) {
@@ -317,8 +415,9 @@ function AdminEmployeesInner() {
 
         {showArchived ? (
           <p className="lead archive-hint">
-            Archived employees are hidden from active work. Use <strong>Restore</strong> within
-            30 days. Purge skips anyone still linked to cases.
+            Archived employees are hidden from active work. Use <strong>Restore</strong> to
+            bring them back, or <strong>Delete now</strong> if they have no linked cases.
+            Otherwise they are permanently removed after 30 days (linked cases are skipped).
           </p>
         ) : null}
 
@@ -423,15 +522,43 @@ function AdminEmployeesInner() {
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    disabled={selectedCount === 0 || bulkBusy}
-                    onClick={() => void runBulk("restore")}
-                  >
-                    <ArchiveRestore size={14} strokeWidth={1.75} aria-hidden />
-                    Restore
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={selectedCount === 0 || bulkBusy}
+                      onClick={() => void runBulk("restore")}
+                    >
+                      <ArchiveRestore size={14} strokeWidth={1.75} aria-hidden />
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm docs-btn-danger"
+                      disabled={
+                        selectedCount === 0 ||
+                        bulkBusy ||
+                        deleteBusy ||
+                        filtered.filter(
+                          (e) =>
+                            selectedIds.has(e.id) && (e._count?.cases ?? 0) === 0
+                        ).length === 0
+                      }
+                      title={
+                        selectedCount > 0 &&
+                        filtered.filter(
+                          (e) =>
+                            selectedIds.has(e.id) && (e._count?.cases ?? 0) === 0
+                        ).length === 0
+                          ? "Selected employees have linked cases — restore only until cases are gone"
+                          : "Permanently delete archived employees with no linked cases"
+                      }
+                      onClick={() => setBulkDeleteOpen(true)}
+                    >
+                      <Trash2 size={14} strokeWidth={1.75} aria-hidden />
+                      Delete now
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -543,6 +670,24 @@ function AdminEmployeesInner() {
                                     disabled: busyId === emp.id,
                                     onSelect: () => void restoreOne(emp),
                                   },
+                                  {
+                                    id: "delete",
+                                    label:
+                                      (emp._count?.cases ?? 0) > 0
+                                        ? "Delete now (has cases)"
+                                        : "Delete now",
+                                    icon: <Trash2 size={14} strokeWidth={1.75} />,
+                                    tone: "danger" as const,
+                                    disabled:
+                                      busyId === emp.id ||
+                                      deleteBusy ||
+                                      (emp._count?.cases ?? 0) > 0,
+                                    title:
+                                      (emp._count?.cases ?? 0) > 0
+                                        ? "Cannot delete while linked to cases — restore only, or remove case links first"
+                                        : "Permanently delete this archived employee",
+                                    onSelect: () => setDeleteTarget(emp),
+                                  },
                                 ]
                               : [
                                   {
@@ -604,6 +749,49 @@ function AdminEmployeesInner() {
           setEditEmployee(null);
         }}
         onSaved={() => load()}
+      />
+
+      <OrgDeleteDialog
+        open={Boolean(deleteTarget)}
+        mode="single"
+        titleName={deleteTarget?.name || ""}
+        expectedConfirm={deleteTarget?.name || ""}
+        confirmFieldLabel="Type the employee name to confirm"
+        description={
+          <>
+            This permanently removes <strong>{deleteTarget?.name}</strong> now (before the
+            30-day auto-purge). Employees with linked cases cannot be deleted. This cannot be
+            undone.
+          </>
+        }
+        busy={deleteBusy}
+        onClose={() => {
+          if (!deleteBusy) setDeleteTarget(null);
+        }}
+        onConfirm={(typed) => {
+          if (deleteTarget) void hardDeleteOne(deleteTarget, typed);
+        }}
+      />
+
+      <OrgDeleteDialog
+        open={bulkDeleteOpen}
+        mode="bulk"
+        titleName={`${selectedCount} archived employee${selectedCount === 1 ? "" : "s"}`}
+        expectedConfirm={BULK_DELETE_PHRASE}
+        description={
+          <>
+            This permanently removes selected archived employees with no linked cases now
+            (before the 30-day auto-purge). Anyone still linked to cases is skipped. This
+            cannot be undone.
+          </>
+        }
+        busy={deleteBusy}
+        onClose={() => {
+          if (!deleteBusy) setBulkDeleteOpen(false);
+        }}
+        onConfirm={(typed) => {
+          void runBulkDelete(typed);
+        }}
       />
     </AppShell>
   );

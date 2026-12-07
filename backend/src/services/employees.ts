@@ -33,6 +33,7 @@ const employeeDetailInclude = {
       ref: true,
       title: true,
       status: true,
+      archivedAt: true,
       updatedAt: true,
     },
     orderBy: { updatedAt: "desc" as const },
@@ -159,6 +160,82 @@ export async function updateEmployee(
   });
 }
 
+function httpError(message: string, status: number, code: string) {
+  return Object.assign(new Error(message), { status, code });
+}
+
+const BULK_EMPLOYEE_MAX = 50;
+const BULK_EMPLOYEE_DELETE_PHRASE = "DELETE";
+
+export type HardDeleteEmployeeResult = {
+  id: string;
+  name: string;
+};
+
+/**
+ * Permanent employee delete. UI path requires archived + typed name.
+ * Blocked while linked cases exist. Archive purge uses requireArchived: false.
+ */
+export async function hardDeleteEmployee(input: {
+  employeeId: string;
+  confirmName: string;
+  organisationId?: string;
+  requireArchived?: boolean;
+}): Promise<HardDeleteEmployeeResult> {
+  const requireArchived = input.requireArchived !== false;
+  const confirmName = input.confirmName.trim();
+  if (!confirmName) {
+    throw httpError("Type the employee name to confirm deletion", 400, "CONFIRM_REQUIRED");
+  }
+
+  const existing = await prisma.employee.findFirst({
+    where: {
+      id: input.employeeId,
+      ...(input.organisationId ? { organisationId: input.organisationId } : {}),
+    },
+    include: {
+      organisation: { select: { name: true } },
+      _count: { select: { cases: true } },
+    },
+  });
+  if (!existing) {
+    throw httpError("Employee not found", 404, "NOT_FOUND");
+  }
+  if (existing.name.trim() !== confirmName) {
+    throw httpError(
+      "Confirmation name does not match the employee",
+      400,
+      "CONFIRM_MISMATCH"
+    );
+  }
+  if (requireArchived && !existing.archivedAt) {
+    throw httpError(
+      "Archive the employee before permanently deleting them",
+      409,
+      "MUST_BE_ARCHIVED"
+    );
+  }
+  if (existing._count.cases > 0) {
+    throw httpError(
+      "This employee has linked cases. Restore and unlink or keep archived until cases are gone.",
+      409,
+      "HAS_CASES"
+    );
+  }
+
+  void recordAudit({
+    action: "employee.purge",
+    entityType: "employee",
+    entityId: existing.id,
+    organisationId: existing.organisationId,
+    organisationName: existing.organisation.name,
+    summary: `Permanently deleted employee “${existing.name}”`,
+  });
+  await prisma.employee.delete({ where: { id: existing.id } });
+  return { id: existing.id, name: existing.name };
+}
+
+/** Used by scheduled archive purge (retention already enforced). */
 export async function deleteEmployee(organisationId: string, id: string) {
   const existing = await prisma.employee.findFirst({
     where: { id, organisationId },
@@ -171,19 +248,97 @@ export async function deleteEmployee(organisationId: string, id: string) {
   if (existing._count.cases > 0) {
     return { ok: false as const, reason: "has_cases" as const, employee: existing };
   }
-  void recordAudit({
-    action: "employee.delete",
-    entityType: "employee",
-    entityId: existing.id,
-    organisationId: existing.organisationId,
-    organisationName: existing.organisation.name,
-    summary: `Deleted employee “${existing.name}”`,
+  await hardDeleteEmployee({
+    employeeId: existing.id,
+    organisationId,
+    confirmName: existing.name,
+    requireArchived: false,
   });
-  await prisma.employee.delete({ where: { id } });
   return { ok: true as const, employee: existing };
 }
 
-const BULK_EMPLOYEE_MAX = 50;
+export async function bulkHardDeleteEmployees(input: {
+  ids: string[];
+  confirmPhrase: string;
+}): Promise<{
+  deleted: HardDeleteEmployeeResult[];
+  failed: Array<{ id: string; message: string; code: string }>;
+}> {
+  if (input.confirmPhrase.trim() !== BULK_EMPLOYEE_DELETE_PHRASE) {
+    throw httpError(
+      `Type ${BULK_EMPLOYEE_DELETE_PHRASE} to confirm permanent deletion`,
+      400,
+      "CONFIRM_MISMATCH"
+    );
+  }
+
+  const ids = [...new Set(input.ids.map(String).filter(Boolean))];
+  if (ids.length === 0) {
+    throw httpError("Select at least one employee", 400, "VALIDATION_ERROR");
+  }
+  if (ids.length > BULK_EMPLOYEE_MAX) {
+    throw httpError(
+      `Select at most ${BULK_EMPLOYEE_MAX} employees at a time`,
+      400,
+      "VALIDATION_ERROR"
+    );
+  }
+
+  const rows = await prisma.employee.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      name: true,
+      archivedAt: true,
+      _count: { select: { cases: true } },
+    },
+  });
+  const byId = new Map(rows.map((e) => [e.id, e]));
+
+  const deleted: HardDeleteEmployeeResult[] = [];
+  const failed: Array<{ id: string; message: string; code: string }> = [];
+
+  for (const id of ids) {
+    const row = byId.get(id);
+    if (!row) {
+      failed.push({ id, message: "Employee not found", code: "NOT_FOUND" });
+      continue;
+    }
+    if (!row.archivedAt) {
+      failed.push({
+        id,
+        message: `${row.name} must be archived before permanent delete`,
+        code: "MUST_BE_ARCHIVED",
+      });
+      continue;
+    }
+    if (row._count.cases > 0) {
+      failed.push({
+        id,
+        message: `${row.name} has linked cases and cannot be deleted`,
+        code: "HAS_CASES",
+      });
+      continue;
+    }
+    try {
+      const result = await hardDeleteEmployee({
+        employeeId: row.id,
+        confirmName: row.name,
+        requireArchived: true,
+      });
+      deleted.push(result);
+    } catch (err) {
+      const e = err as { message?: string; code?: string };
+      failed.push({
+        id,
+        message: e.message || "Unable to delete employee",
+        code: e.code || "SERVER_ERROR",
+      });
+    }
+  }
+
+  return { deleted, failed };
+}
 
 export type BulkEmployeeResult = {
   updated: number;

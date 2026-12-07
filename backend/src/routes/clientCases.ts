@@ -43,7 +43,7 @@ router.get("/cases", async (req, res) => {
 
 router.get("/cases/:id", async (req, res) => {
   const c = await getCase(req.params.id, clientOrgId(req));
-  if (!c) {
+  if (!c || c.archivedAt) {
     return res.status(404).json({
       success: false,
       error: { code: "NOT_FOUND", message: "Case not found" },
@@ -261,31 +261,42 @@ router.delete("/case-attachments/:id", async (req, res) => {
       error: { code: "NOT_FOUND", message: "Attachment not found" },
     });
   }
-  const deleted = await deleteCaseAttachment(req.params.id, {
-    organisationId: orgId,
-    uploadedById: req.auth!.id,
-  });
-  if (!deleted) {
-    return res.status(404).json({
+  try {
+    const deleted = await deleteCaseAttachment(req.params.id, {
+      organisationId: orgId,
+      uploadedById: req.auth!.id,
+    });
+    if (!deleted) {
+      return res.status(404).json({
+        success: false,
+        error: {
+          code: "NOT_FOUND",
+          message: "Attachment not found or you can only remove files you uploaded",
+        },
+      });
+    }
+    void recordAuditFromReq(req, {
+      action: "case.attachment_delete",
+      entityType: "case_attachment",
+      entityId: deleted.id,
+      organisationId: deleted.case.organisationId,
+      summary: `Deleted attachment “${deleted.fileName}” from case ${deleted.case.ref}`,
+    });
+    return res.status(200).json({
+      success: true,
+      data: { id: deleted.id },
+      message: "File removed",
+    });
+  } catch (err) {
+    const e = err as { status?: number; code?: string; message?: string };
+    return res.status(e.status || 500).json({
       success: false,
       error: {
-        code: "NOT_FOUND",
-        message: "Attachment not found or you can only remove files you uploaded",
+        code: e.code || "SERVER_ERROR",
+        message: e.message || "Unexpected error",
       },
     });
   }
-  void recordAuditFromReq(req, {
-    action: "case.attachment_delete",
-    entityType: "case_attachment",
-    entityId: deleted.id,
-    organisationId: deleted.case.organisationId,
-    summary: `Deleted attachment “${deleted.fileName}” from case ${deleted.case.ref}`,
-  });
-  return res.status(200).json({
-    success: true,
-    data: { id: deleted.id },
-    message: "File removed",
-  });
 });
 
 export default router;

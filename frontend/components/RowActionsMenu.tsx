@@ -21,6 +21,8 @@ export type RowActionItem = {
   icon?: ReactNode;
   tone?: "default" | "danger";
   disabled?: boolean;
+  /** Native tooltip — useful when disabled (e.g. why Delete is blocked). */
+  title?: string;
   separatorBefore?: boolean;
 };
 
@@ -142,6 +144,7 @@ export const RowActionsMenu = ({ label, items }: RowActionsMenuProps): ReactElem
                     role="menuitem"
                     className={`row-menu-item${item.tone === "danger" ? " danger" : ""}`}
                     disabled={item.disabled}
+                    title={item.title}
                     onClick={() => {
                       setOpen(false);
                       item.onSelect();

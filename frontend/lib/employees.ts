@@ -11,6 +11,7 @@ export type EmployeeCaseSummary = {
   ref: string;
   title: string;
   status: string;
+  archivedAt?: string | null;
   updatedAt: string;
 };
 

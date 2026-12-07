@@ -100,7 +100,7 @@ export async function isCaseAttachmentClientVisible(
   const att = await prisma.caseAttachment.findFirst({
     where: {
       id: attachmentId,
-      case: { organisationId },
+      case: { organisationId, archivedAt: null },
     },
     select: { id: true, messageId: true },
   });
@@ -341,6 +341,12 @@ export async function createCase(params: {
   return { case: full };
 }
 
+const CASE_ARCHIVED_ERROR = {
+  status: 409,
+  code: "CASE_ARCHIVED",
+  message: "Case is archived — restore it before making changes",
+} as const;
+
 export async function updateCase(params: {
   caseId: string;
   organisationId?: string;
@@ -358,6 +364,9 @@ export async function updateCase(params: {
   const existing = await getCase(params.caseId, params.organisationId);
   if (!existing) {
     return { error: { status: 404, code: "NOT_FOUND", message: "Case not found" } };
+  }
+  if (existing.archivedAt) {
+    return { error: { ...CASE_ARCHIVED_ERROR } };
   }
 
   let nextCategory = existing.category;
@@ -490,6 +499,9 @@ export async function updateCaseStatus(params: {
 }) {
   const existing = await getCase(params.caseId, params.organisationId);
   if (!existing) return { error: { status: 404, code: "NOT_FOUND", message: "Case not found" } };
+  if (existing.archivedAt) {
+    return { error: { ...CASE_ARCHIVED_ERROR } };
+  }
 
   await prisma.$transaction(async (tx) => {
     await tx.case.update({
@@ -542,6 +554,9 @@ export async function addCaseMessage(params: {
 }) {
   const existing = await getCase(params.caseId, params.organisationId);
   if (!existing) return { error: { status: 404, code: "NOT_FOUND", message: "Case not found" } };
+  if (existing.archivedAt) {
+    return { error: { ...CASE_ARCHIVED_ERROR } };
+  }
 
   for (const file of params.files || []) {
     const v = await validateCaseFile(file);
@@ -651,18 +666,70 @@ export async function deleteCaseAttachment(
       ...(opts?.organisationId ? { case: { organisationId: opts.organisationId } } : {}),
       ...(opts?.uploadedById ? { uploadedById: opts.uploadedById } : {}),
     },
-    include: { case: { select: { id: true, organisationId: true, ref: true } } },
+    include: {
+      case: { select: { id: true, organisationId: true, ref: true, archivedAt: true } },
+    },
   });
   if (!att) return null;
+  if (att.case.archivedAt) {
+    throw Object.assign(new Error(CASE_ARCHIVED_ERROR.message), {
+      status: CASE_ARCHIVED_ERROR.status,
+      code: CASE_ARCHIVED_ERROR.code,
+    });
+  }
 
   await removeStoredFile(att.storagePath);
   await prisma.caseAttachment.delete({ where: { id: att.id } });
   return att;
 }
 
-export async function deleteCase(caseId: string, organisationId?: string) {
-  const existing = await getCase(caseId, organisationId);
-  if (!existing) return null;
+function httpError(message: string, status: number, code: string) {
+  return Object.assign(new Error(message), { status, code });
+}
+
+const BULK_CASE_MAX = 50;
+const BULK_CASE_DELETE_PHRASE = "DELETE";
+
+export type HardDeleteCaseResult = {
+  id: string;
+  ref: string;
+  removedFiles: number;
+};
+
+/**
+ * Permanent case delete. UI path requires archived + typed case ref.
+ * Archive purge calls with requireArchived: false.
+ */
+export async function hardDeleteCase(input: {
+  caseId: string;
+  confirmRef: string;
+  requireArchived?: boolean;
+  organisationId?: string;
+}): Promise<HardDeleteCaseResult> {
+  const requireArchived = input.requireArchived !== false;
+  const confirmRef = input.confirmRef.trim();
+  if (!confirmRef) {
+    throw httpError("Type the case reference to confirm deletion", 400, "CONFIRM_REQUIRED");
+  }
+
+  const existing = await getCase(input.caseId, input.organisationId);
+  if (!existing) {
+    throw httpError("Case not found", 404, "NOT_FOUND");
+  }
+  if (existing.ref.trim() !== confirmRef) {
+    throw httpError(
+      "Confirmation reference does not match the case",
+      400,
+      "CONFIRM_MISMATCH"
+    );
+  }
+  if (requireArchived && !existing.archivedAt) {
+    throw httpError(
+      "Archive the case before permanently deleting it",
+      409,
+      "MUST_BE_ARCHIVED"
+    );
+  }
 
   void recordAudit({
     action: "case.purge",
@@ -673,14 +740,30 @@ export async function deleteCase(caseId: string, organisationId?: string) {
     summary: `Permanently deleted case ${existing.ref}`,
   });
 
+  let removedFiles = 0;
   for (const att of existing.attachments) {
-    await removeStoredFile(att.storagePath);
+    try {
+      await removeStoredFile(att.storagePath);
+      removedFiles += 1;
+    } catch {
+      // Best-effort disk cleanup; DB delete still proceeds
+    }
   }
-  await prisma.case.delete({ where: { id: caseId } });
-  return existing;
+  await prisma.case.delete({ where: { id: existing.id } });
+  return { id: existing.id, ref: existing.ref, removedFiles };
 }
 
-const BULK_CASE_MAX = 50;
+/** Used by scheduled archive purge (retention already enforced). */
+export async function deleteCase(caseId: string, organisationId?: string) {
+  const existing = await getCase(caseId, organisationId);
+  if (!existing) return null;
+  return hardDeleteCase({
+    caseId: existing.id,
+    confirmRef: existing.ref,
+    requireArchived: false,
+    organisationId,
+  });
+}
 
 export type BulkCaseResult = {
   updated: number;
@@ -706,6 +789,76 @@ export async function restoreCase(caseId: string) {
     where: { id: caseId },
     data: { archivedAt: null },
   });
+}
+
+export async function bulkHardDeleteCases(input: {
+  ids: string[];
+  confirmPhrase: string;
+}): Promise<{
+  deleted: HardDeleteCaseResult[];
+  failed: Array<{ id: string; message: string; code: string }>;
+}> {
+  if (input.confirmPhrase.trim() !== BULK_CASE_DELETE_PHRASE) {
+    throw httpError(
+      `Type ${BULK_CASE_DELETE_PHRASE} to confirm permanent deletion`,
+      400,
+      "CONFIRM_MISMATCH"
+    );
+  }
+
+  const ids = [...new Set(input.ids.map(String).filter(Boolean))];
+  if (ids.length === 0) {
+    throw httpError("Select at least one case", 400, "VALIDATION_ERROR");
+  }
+  if (ids.length > BULK_CASE_MAX) {
+    throw httpError(
+      `Select at most ${BULK_CASE_MAX} cases at a time`,
+      400,
+      "VALIDATION_ERROR"
+    );
+  }
+
+  const rows = await prisma.case.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, ref: true, archivedAt: true },
+  });
+  const byId = new Map(rows.map((c) => [c.id, c]));
+
+  const deleted: HardDeleteCaseResult[] = [];
+  const failed: Array<{ id: string; message: string; code: string }> = [];
+
+  for (const id of ids) {
+    const row = byId.get(id);
+    if (!row) {
+      failed.push({ id, message: "Case not found", code: "NOT_FOUND" });
+      continue;
+    }
+    if (!row.archivedAt) {
+      failed.push({
+        id,
+        message: `${row.ref} must be archived before permanent delete`,
+        code: "MUST_BE_ARCHIVED",
+      });
+      continue;
+    }
+    try {
+      const result = await hardDeleteCase({
+        caseId: row.id,
+        confirmRef: row.ref,
+        requireArchived: true,
+      });
+      deleted.push(result);
+    } catch (err) {
+      const e = err as { message?: string; code?: string };
+      failed.push({
+        id,
+        message: e.message || "Unable to delete case",
+        code: e.code || "SERVER_ERROR",
+      });
+    }
+  }
+
+  return { deleted, failed };
 }
 
 export async function bulkCases(params: {
