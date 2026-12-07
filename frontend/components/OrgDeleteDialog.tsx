@@ -75,15 +75,13 @@ export const OrgDeleteDialog = ({
   const defaultDescription =
     mode === "bulk" ? (
       <>
-        This permanently removes {titleName} now (before the 30-day auto-purge),
-        including client logins, documents, cases, and signatures. This cannot be
-        undone.
+        Permanently delete {titleName}? This removes client logins, documents,
+        cases, and signatures. This cannot be undone.
       </>
     ) : (
       <>
-        This permanently removes <strong>{titleName}</strong> now (before the
-        30-day auto-purge), including client logins, documents, cases, and
-        signatures. This cannot be undone.
+        Permanently delete <strong>{titleName}</strong>? This removes client
+        logins, documents, cases, and signatures. This cannot be undone.
       </>
     );
 

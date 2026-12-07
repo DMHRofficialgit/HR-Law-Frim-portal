@@ -29,12 +29,15 @@ Promise.all([ensureSystemCaseCategories(), ensureEmailTemplatesSeeded()]).catch(
   console.error("Failed to ensure system seed data", err);
 });
 
-/** Daily soft-archive purge (orgs / employees / cases; days from CASE_ARCHIVE_PURGE_DAYS). */
+/** Soft-archive purge timer (orgs / employees / cases). No-ops when CASE_ARCHIVE_PURGE_ENABLED=false. */
 const DAY_MS = 24 * 60 * 60 * 1000;
 const runArchivePurge = () => {
   purgeExpiredArchives()
     .then((r) => {
-      if (r.skipped) return;
+      if (r.skipped) {
+        console.log("archive purge disabled – skipped");
+        return;
+      }
       const total =
         r.organisations.purged + r.employees.purged + r.cases.purged;
       if (total > 0) {

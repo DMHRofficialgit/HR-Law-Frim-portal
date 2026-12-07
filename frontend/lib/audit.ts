@@ -73,7 +73,7 @@ const ACTION_LABELS: Record<string, string> = {
   "case.attachment_delete": "Case file deleted",
   "case.archive": "Case archived",
   "case.restore": "Case restored",
-  "case.purge": "Case purged",
+  "case.purge": "Case permanently deleted",
   "case.archived_view": "Archived case viewed",
   "organisation.create": "Organisation created",
   "organisation.update": "Organisation updated",

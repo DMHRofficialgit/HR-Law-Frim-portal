@@ -191,7 +191,7 @@ function AdminEmployeesInner() {
     const ok = await confirm({
       title: `Archive ${emp.name}?`,
       description:
-        "Hidden from active lists. Restore within 30 days or it is permanently removed (if no linked cases).",
+        "Hidden from active lists until restored. Use Delete now to remove permanently (blocked if linked cases).",
       confirmLabel: "Archive",
       tone: "danger",
     });
@@ -331,7 +331,7 @@ function AdminEmployeesInner() {
       title: `${label} ${ids.length} employee${ids.length === 1 ? "" : "s"}?`,
       description:
         action === "archive"
-          ? "Hidden from active lists. Restore within 30 days or they are permanently removed (if no linked cases)."
+          ? "Hidden from active lists until restored. Use Delete now to remove permanently (blocked if linked cases)."
           : action === "restore"
             ? "Selected employees will return to the active directory."
             : action === "deactivate"
@@ -417,7 +417,7 @@ function AdminEmployeesInner() {
           <p className="lead archive-hint">
             Archived employees are hidden from active work. Use <strong>Restore</strong> to
             bring them back, or <strong>Delete now</strong> if they have no linked cases.
-            Otherwise they are permanently removed after 30 days (linked cases are skipped).
+            Archived employees stay until you remove them (linked cases block delete).
           </p>
         ) : null}
 
@@ -759,9 +759,8 @@ function AdminEmployeesInner() {
         confirmFieldLabel="Type the employee name to confirm"
         description={
           <>
-            This permanently removes <strong>{deleteTarget?.name}</strong> now (before the
-            30-day auto-purge). Employees with linked cases cannot be deleted. This cannot be
-            undone.
+            Permanently delete <strong>{deleteTarget?.name}</strong>? Employees with
+            linked cases cannot be deleted. This cannot be undone.
           </>
         }
         busy={deleteBusy}
@@ -780,9 +779,10 @@ function AdminEmployeesInner() {
         expectedConfirm={BULK_DELETE_PHRASE}
         description={
           <>
-            This permanently removes selected archived employees with no linked cases now
-            (before the 30-day auto-purge). Anyone still linked to cases is skipped. This
-            cannot be undone.
+            Permanently delete {selectedCount} archived employee
+            {selectedCount === 1 ? "" : "s"} with no linked cases? Type{" "}
+            <strong>DELETE</strong> to confirm. Anyone still linked to cases is skipped.
+            This cannot be undone.
           </>
         }
         busy={deleteBusy}

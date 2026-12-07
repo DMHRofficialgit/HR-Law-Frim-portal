@@ -754,7 +754,8 @@ export async function hardDeleteCase(input: {
     entityId: existing.id,
     organisationId: existing.organisationId,
     organisationName: existing.organisation?.name,
-    summary: `Permanently deleted case ${existing.ref}`,
+    summary: `Case permanently deleted (${existing.ref})`,
+    meta: { ref: existing.ref },
   });
 
   let removedFiles = 0;

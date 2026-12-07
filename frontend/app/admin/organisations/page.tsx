@@ -233,7 +233,7 @@ export default function AdminOrganisationsPage() {
     const ok = await confirm({
       title: `Archive ${org.name}?`,
       description:
-        "Hidden from active lists. You can restore within 30 days; after that it is permanently removed.",
+        "Hidden from active lists until restored. Use Delete now to remove permanently.",
       confirmLabel: "Archive",
       tone: "danger",
     });
@@ -315,7 +315,7 @@ export default function AdminOrganisationsPage() {
       title: `${label} ${ids.length} client${ids.length === 1 ? "" : "s"}?`,
       description:
         action === "archive"
-          ? "Hidden from active lists for 30 days, then permanently removed unless restored."
+          ? "Hidden from active lists until restored. Use Delete now to remove permanently."
           : "Bring selected clients back into the active directory.",
       confirmLabel: label,
       tone: action === "archive" ? "danger" : "default",
@@ -533,7 +533,7 @@ export default function AdminOrganisationsPage() {
         {showArchived ? (
           <p className="lead archive-hint">
             Archived clients are hidden from active work. Use <strong>Restore</strong> to bring
-            them back. They are permanently removed after 30 days.
+            them back, or <strong>Delete now</strong> to remove them permanently.
           </p>
         ) : null}
 

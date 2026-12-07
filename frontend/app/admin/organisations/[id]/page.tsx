@@ -389,7 +389,7 @@ const AdminOrganisationProfilePage = () => {
     const ok = await confirm({
       title: `Archive ${org.name}?`,
       description:
-        "Hidden from active lists. Restore within 30 days or it is permanently removed.",
+        "Hidden from active lists until restored. Use Delete now to remove permanently.",
       confirmLabel: "Archive",
       tone: "danger",
     });

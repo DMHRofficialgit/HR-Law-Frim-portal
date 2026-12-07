@@ -225,7 +225,7 @@ function AdminCaseDetailInner() {
     const ok = await confirm({
       title: `Archive ${c.ref}?`,
       description:
-        "Hidden from active lists. Restore within 30 days or it is permanently removed with its files.",
+        "Hidden from active lists until restored. Use Delete now to remove permanently with its files.",
       confirmLabel: "Archive",
       tone: "danger",
     });

@@ -130,7 +130,7 @@ router.post("/cases/:id/archive", async (req, res) => {
   return res.status(200).json({
     success: true,
     data: { case: c },
-    message: "Case archived — permanently removed after 30 days unless restored",
+    message: "Case archived — restore or Delete now to remove permanently",
   });
 });
 
@@ -162,7 +162,9 @@ router.post("/maintenance/purge-archives", async (_req, res) => {
     return res.status(200).json({
       success: true,
       data: result,
-      message: "Archive purge completed",
+      message: result.skipped
+        ? "Archive purge disabled – skipped"
+        : "Archive purge completed",
     });
   } catch (err) {
     const e = err as { message?: string };
@@ -372,6 +374,15 @@ router.post("/cases/bulk", async (req, res) => {
       });
       const deletedCount = result.deleted.length;
       const failedCount = result.failed.length;
+      if (deletedCount > 0) {
+        const refs = result.deleted.map((d) => d.ref);
+        void recordAuditFromReq(req, {
+          action: "case.purge",
+          entityType: "case",
+          summary: `Cases bulk deleted (${deletedCount})`,
+          meta: { count: deletedCount, refs, failed: failedCount },
+        });
+      }
       return res.status(failedCount > 0 && deletedCount === 0 ? 400 : 200).json({
         success: true,
         data: result,

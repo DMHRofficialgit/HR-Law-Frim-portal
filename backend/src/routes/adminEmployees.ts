@@ -105,7 +105,7 @@ router.post("/employees/:id/archive", async (req, res) => {
   return res.status(200).json({
     success: true,
     data: { employee },
-    message: "Employee archived — permanently removed after 30 days unless restored",
+    message: "Employee archived — restore or Delete now to remove permanently",
   });
 });
 

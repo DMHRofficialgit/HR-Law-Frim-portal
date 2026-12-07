@@ -125,7 +125,7 @@ function AdminEmployeeDetailInner() {
     const ok = await confirm({
       title: `Archive ${employee.name}?`,
       description:
-        "Hidden from active lists. Restore within 30 days or it is permanently removed (if no linked cases).",
+        "Hidden from active lists until restored. Use Delete now to remove permanently (blocked if linked cases).",
       confirmLabel: "Archive",
       tone: "danger",
     });
@@ -517,9 +517,8 @@ function AdminEmployeeDetailInner() {
             confirmFieldLabel="Type the employee name to confirm"
             description={
               <>
-                This permanently removes <strong>{employee.name}</strong> now (before the
-                30-day auto-purge). Employees with linked cases cannot be deleted. This
-                cannot be undone.
+                Permanently delete <strong>{employee.name}</strong>? Employees with linked
+                cases cannot be deleted. This cannot be undone.
               </>
             }
             busy={deleteBusy}

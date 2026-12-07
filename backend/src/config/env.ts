@@ -50,16 +50,16 @@ const envSchema = z.object({
   /** Audit trail retention (~6 years). Only the retention job may delete aged rows. */
   AUDIT_RETENTION_DAYS: z.coerce.number().int().min(30).max(3650).default(2190),
   /**
-   * Soft-archive auto-purge. Defaults preserve current behaviour (enabled, 30 days).
-   * Set CASE_ARCHIVE_PURGE_ENABLED=false to skip the job; Admin Delete now still works.
+   * Soft-archive auto-purge (orgs / employees / cases).
+   * DMHR default: disabled — admins use Delete now. Set true to re-enable timed purge.
    */
   CASE_ARCHIVE_PURGE_ENABLED: z
     .string()
     .optional()
-    .default("true")
+    .default("false")
     .transform((v) => {
       const s = v.trim().toLowerCase();
-      return !(s === "false" || s === "0" || s === "no" || s === "off");
+      return s === "true" || s === "1" || s === "yes" || s === "on";
     }),
   CASE_ARCHIVE_PURGE_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
 });

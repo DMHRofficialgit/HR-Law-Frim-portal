@@ -299,7 +299,7 @@ router.post("/organisations/:id/archive", async (req, res) => {
     return res.status(200).json({
       success: true,
       data: { organisation },
-      message: "Organisation archived — permanently removed after 30 days unless restored",
+      message: "Organisation archived — restore or Delete now to remove permanently",
     });
   } catch (err) {
     return serviceError(err, res);

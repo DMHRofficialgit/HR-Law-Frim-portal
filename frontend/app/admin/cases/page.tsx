@@ -196,7 +196,7 @@ function AdminCasesInner() {
     const ok = await confirm({
       title: `Archive ${c.ref}?`,
       description:
-        "Hidden from active lists. Restore within 30 days or it is permanently removed with its files.",
+        "Hidden from active lists until restored. Use Delete now to remove permanently with its files.",
       confirmLabel: "Archive",
       tone: "danger",
     });
@@ -321,7 +321,7 @@ function AdminCasesInner() {
         action === "close"
           ? "Selected cases will be marked closed. Clients are notified per case."
           : action === "archive"
-            ? "Hidden from active lists. Restore within 30 days or they are permanently removed with their files."
+            ? "Hidden from active lists until restored. Use Delete now to remove permanently with their files."
             : "Selected cases will return to the active register.",
       confirmLabel: label,
       tone: action === "restore" || action === "close" ? "default" : "danger",
@@ -448,8 +448,9 @@ function AdminCasesInner() {
         {showArchived ? (
           <p className="lead archive-hint">
             Archived cases are frozen (no edits or client work) until restored. Use{" "}
-            <strong>Restore</strong> to reopen, or <strong>Delete now</strong> to remove them
-            immediately with their files. Otherwise they are permanently removed after 30 days.
+            Archived cases are frozen (no edits or client work) until restored. Clients can
+            view their archived cases read-only. Use <strong>Restore</strong> to reopen, or{" "}
+            <strong>Delete now</strong> to remove them permanently with their files.
           </p>
         ) : null}
 
@@ -736,9 +737,8 @@ function AdminCasesInner() {
         confirmFieldLabel="Type the case reference to confirm"
         description={
           <>
-            This permanently removes <strong>{deleteTarget?.ref}</strong> now (before the
-            30-day auto-purge), including messages and files. The client will lose access
-            immediately. This cannot be undone.
+            Permanently delete <strong>{deleteTarget?.ref}</strong> and all its documents?
+            This cannot be undone. The client will lose access immediately.
           </>
         }
         busy={deleteBusy}
@@ -757,9 +757,10 @@ function AdminCasesInner() {
         expectedConfirm={BULK_DELETE_PHRASE}
         description={
           <>
-            This permanently removes {selectedCount} archived case
-            {selectedCount === 1 ? "" : "s"} now (before the 30-day auto-purge), including
-            messages and files. Clients lose access immediately. This cannot be undone.
+            Permanently delete {selectedCount} archived case
+            {selectedCount === 1 ? "" : "s"} and all their documents? Type{" "}
+            <strong>DELETE</strong> to confirm. This cannot be undone. Clients lose access
+            immediately.
           </>
         }
         busy={deleteBusy}
