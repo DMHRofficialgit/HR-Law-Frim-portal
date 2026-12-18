@@ -4,20 +4,29 @@ const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 const enforceCsp = process.env.CSP_ENFORCE === "true" || process.env.CSP_ENFORCE === "1";
 
 /**
- * Report-only by default (#8). Set CSP_ENFORCE=true after a soak period with no
- * console/report violations, then redeploy to enforce.
+ * Report-only by default (#8). Set CSP_ENFORCE=true on staging first, then
+ * production after smoke with zero console CSP errors.
  *
- * Allows Next inline/runtime needs + same-origin PDF worker + API connect.
- * Blocks public CDNs (unpkg/jsdelivr/cdnjs) for scripts/workers.
+ * Phase 2a: keep 'unsafe-inline' for Next scripts; omit 'unsafe-eval' in
+ * production builds (kept in development). Phase 2b (January): nonces to drop
+ * 'unsafe-inline'.
+ *
+ * Blocks public CDNs (unpkg/jsdelivr/cdnjs) for scripts/workers — self-hosted
+ * PDF worker + same-origin only.
  */
 function buildCsp(): string {
+  const allowUnsafeEval = process.env.NODE_ENV !== "production";
+  const scriptSrc = allowUnsafeEval
+    ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+    : "script-src 'self' 'unsafe-inline'";
+
   const directives = [
     "default-src 'self'",
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'self'",
     "object-src 'none'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    scriptSrc,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
